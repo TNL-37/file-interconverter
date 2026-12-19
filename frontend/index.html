@@ -451,13 +451,13 @@
     let selectedFormat = null;
 
     const VALID_TARGETS = {
-      png: ["jpeg", "pdf"],
-      jpeg: ["png", "pdf"],
-      jpg: ["png", "pdf"],
-      pdf: ["docx", "pptx", "txt"],
-      docx: ["pdf", "pptx", "txt"],
-      pptx: ["pdf", "docx", "txt"],
-      txt: ["pdf", "docx", "pptx"],
+      png: ["jpeg", "pdf", "docx", "pptx", "txt"],
+      jpeg: ["png", "pdf", "docx", "pptx", "txt"],
+      jpg: ["png", "pdf", "docx", "pptx", "txt"],
+      pdf: ["png", "jpeg", "docx", "pptx", "txt"],
+      docx: ["pdf", "pptx", "txt", "png", "jpeg"],
+      pptx: ["pdf", "docx", "txt", "png", "jpeg"],
+      txt: ["pdf", "docx", "pptx", "png", "jpeg"],
     };
 
     function formatBytes(bytes) {
@@ -590,16 +590,20 @@
 
         const blob = await res.blob();
         const baseName = selectedFile.name.replace(/\.[^/.]+$/, "");
+        const isZip = (res.headers.get("content-type") || "").includes("zip");
+        const downloadName = isZip
+          ? `${baseName}_${selectedFormat}s.zip`
+          : `${baseName}.${selectedFormat}`;
         const downloadUrl = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = downloadUrl;
-        a.download = `${baseName}.${selectedFormat}`;
+        a.download = downloadName;
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(downloadUrl);
 
-        setStatus(`Done! Downloaded ${baseName}.${selectedFormat}`, "success");
+        setStatus(`Done! Downloaded ${downloadName}`, "success");
       } catch (err) {
         setStatus(err.message || "Something went wrong.", "error");
       } finally {
