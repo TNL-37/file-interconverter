@@ -8,6 +8,9 @@ from pptx import Presentation
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import letter
 import textwrap
+import subprocess
+import tempfile
+import os
 
 app = Flask(__name__)
 CORS(app)
@@ -28,6 +31,38 @@ def text_to_pdf(text: str) -> BytesIO:
     c.save()
     buf.seek(0)
     return buf
+
+def convert_with_libreoffice(file_stream, source_ext: str, target_ext: str) -> BytesIO:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        input_path = os.path.join(tmpdir, f"input.{source_ext}")
+        with open(input_path, "wb") as out_f:
+            out_f.write(file_stream.read())
+
+        result = subprocess.run(
+            [
+                "soffice",
+                "--headless",
+                "--convert-to",
+                target_ext,
+                "--outdir",
+                tmpdir,
+                input_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+        output_path = os.path.join(tmpdir, f"input.{target_ext}")
+        if result.returncode != 0 or not os.path.exists(output_path):
+            raise RuntimeError(
+                f"LibreOffice conversion failed: {result.stderr or result.stdout}"
+            )
+
+        with open(output_path, "rb") as in_f:
+            buf = BytesIO(in_f.read())
+        buf.seek(0)
+        return buf
 
 def extract_text(file_stream, ext: str) -> str:
     if ext == "txt":
@@ -81,6 +116,11 @@ def convert():
                 img.save(buf, format=fmt)
                 buf.seek(0)
                 return send_file(buf, as_attachment=True, download_name=f"{base_name}.{target}")
+
+        # High-fidelity DOCX / PPTX -> PDF via LibreOffice
+        if source in ("docx", "pptx") and target == "pdf":
+            buf = convert_with_libreoffice(f.stream, source, "pdf")
+            return send_file(buf, as_attachment=True, download_name=f"{base_name}.pdf")
 
         # Document -> Document
         if source in ("txt", "pdf", "docx", "pptx"):
