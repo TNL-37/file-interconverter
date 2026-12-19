@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>File Interconverter</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #0f172a; color: #f8fafc; padding: 1rem;
+    }
+    .card {
+      background: #1e293b; padding: 2rem; border-radius: 16px; width: 100%; max-width: 440px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+    }
+    h1 { margin: 0 0 0.4rem; font-size: 1.5rem; }
+    p { margin: 0 0 1.5rem; color: #94a3b8; font-size: 0.9rem; }
+    label { display: block; margin-bottom: 0.4rem; font-size: 0.85rem; color: #cbd5e1; }
+    input[type="file"], select, button {
+      width: 100%; padding: 0.75rem; border-radius: 8px; border: 1px solid #334155;
+      background: #0f172a; color: #f8fafc; margin-bottom: 1.2rem; font-size: 0.95rem;
+    }
+    button {
+      background: #3b82f6; border: none; font-weight: 600; cursor: pointer; margin-bottom: 0;
+      transition: background 0.2s;
+    }
+    button:hover { background: #2563eb; }
+    button:disabled { background: #475569; cursor: not-allowed; }
+    #status { margin-top: 1rem; font-size: 0.9rem; text-align: center; min-height: 1.2rem; }
+    .error { color: #f87171; }
+    .success { color: #4ade80; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>File Interconverter</h1>
+    <p>Convert PNG, JPEG, PDF, DOCX, PPTX & TXT</p>
+
+    <label for="fileInput">Choose a file</label>
+    <input type="file" id="fileInput" accept=".png,.jpg,.jpeg,.pdf,.docx,.pptx,.txt" />
+
+    <label for="targetFormat">Convert to</label>
+    <select id="targetFormat">
+      <option value="pdf">PDF (.pdf)</option>
+      <option value="docx">Word (.docx)</option>
+      <option value="pptx">PowerPoint (.pptx)</option>
+      <option value="txt">Text (.txt)</option>
+      <option value="png">PNG (.png)</option>
+      <option value="jpeg">JPEG (.jpeg)</option>
+    </select>
+
+    <button id="convertBtn">Convert & Download</button>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    const API_URL = "http://127.0.0.1:5000";
+    const fileInput = document.getElementById("fileInput");
+    const targetFormat = document.getElementById("targetFormat");
+    const convertBtn = document.getElementById("convertBtn");
+    const statusDiv = document.getElementById("status");
+
+    convertBtn.addEventListener("click", async () => {
+      const file = fileInput.files[0];
+      if (!file) {
+        statusDiv.textContent = "Please pick a file first.";
+        statusDiv.className = "error";
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("target_format", targetFormat.value);
+
+      convertBtn.disabled = true;
+      statusDiv.textContent = "Converting...";
+      statusDiv.className = "";
+
+      try {
+        const res = await fetch(`${API_URL}/convert`, {
+          method: "POST",
+          body: formData,
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: "Conversion failed" }));
+          throw new Error(err.error || "Conversion failed");
+        }
+
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const baseName = file.name.substring(0, file.name.lastIndexOf(".")) || file.name;
+        a.href = url;
+        a.download = `${baseName}.${targetFormat.value}`;
+        a.click();
+        URL.revokeObjectURL(url);
+
+        statusDiv.textContent = "Done! Download started.";
+        statusDiv.className = "success";
+      } catch (err) {
+        statusDiv.textContent = err.message;
+        statusDiv.className = "error";
+      } finally {
+        convertBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
