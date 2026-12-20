@@ -1,52 +1,42 @@
-# \# File Interconverter
+# File Interconverter
 
-# 
+[![CI](https://github.com/TNL-37/file-interconverter/actions/workflows/ci.yml/badge.svg)](https://github.com/TNL-37/file-interconverter/actions/workflows/ci.yml)
 
-# A fast, full-stack, all-to-all file converter web app with a minimal dark UI and an in-memory conversion engine.
+**Live Demo:** [https://file-interconverter.vercel.app](https://file-interconverter.vercel.app)
 
-# 
+A full-stack document and image conversion web app supporting single-file conversion, batch conversion (ZIP download), and cross-format merging across **PDF, DOCX, PPTX, TXT, PNG, and JPEG**.
 
-# \*\*Live App:\*\* \[https://file-interconverter.vercel.app](https://file-interconverter.vercel.app)  
+## Features
 
-# \*\*API Health:\*\* \[https://file-interconverter-api-v2.onrender.com/health](https://file-interconverter-api-v2.onrender.com/health)
+- **Single, Batch & Merge Modes:** Convert 1 file, batch-convert up to 5 files into a `.zip`, or merge 2–5 files of *different* formats into a single output.
+- **Security & Validation:** Magic-byte content verification (never trusts extensions alone), 15 MB per-file cap, 30-page PDF limit, Pillow decompression-bomb guard, strict CORS allowlist, and `Flask-Limiter` rate limiting.
+- **Isolated LibreOffice Execution:** Each headless `soffice` call uses a unique temporary `-env:UserInstallation` profile so concurrent requests never collide.
+- **Modular Architecture:** `(source, target)` dispatch table in `backend/converters.py`, separated `validators.py`, and split frontend (`index.html`, `style.css`, `app.js`) with `AbortController` cancellation and ARIA live status updates.
 
-# 
+## Architecture & Conversion Matrix
 
-# \## Supported Formats (All-to-All)
+| Path | Engine / Library | Fidelity Notes |
+| :--- | :--- | :--- |
+| `DOCX / PPTX → PDF` | LibreOffice (`soffice --headless`) | High-fidelity layout preservation |
+| `PDF → DOCX` | `pdf2docx` (image fallback) | Preserves structure on standard PDFs |
+| `PDF → PPTX` | `pypdfium2` + `python-pptx` | Lossy: renders each PDF page as a slide image |
+| `DOC / PDF → PNG / JPEG` | LibreOffice + `pypdfium2` | High-res rasterized pages (ZIP for multi-page) |
+| `Image → TXT` / Scanned PDF | `pytesseract` (Tesseract OCR) | English OCR; accuracy depends on scan clarity |
+| `TXT → PDF` | ReportLab (`DejaVuSans`) | Unicode-capable wrapped pagination |
+| `DOCX ↔ PPTX` / `TXT → PPTX` | `python-docx` / `python-pptx` | Text-only extraction; paragraph-aware slide splitting |
+| **Cross-Format Merge** | `pypdf` (`PdfWriter`) / text join | Visual layout preserved when merging to **PDF** |
 
-# Convert any of the following formats into any other:
+## Limits & Privacy
 
-# \- \*\*Documents:\*\* `PDF`, `DOCX`, `PPTX`, `TXT`
+- **Limits:** 15 MB per file, 30 pages max per PDF/merge, 5 files max per batch/merge, and 20 conversions/min per IP.
+- **Cold Start:** The backend runs on Render's free tier; the first request after idle periods may take ~40 seconds to wake up.
+- **Privacy:** Uploaded files are processed in memory or ephemeral temporary directories deleted immediately after each request. Application code does not persist files, though standard hosting/platform access logs may retain request metadata.
 
-# \- \*\*Images:\*\* `PNG`, `JPEG` / `JPG`
+## Local Development
 
-# 
-
-# Multi-page document-to-image conversions automatically bundle all rendered pages into a `.zip` archive.
-
-# 
-
-# \## Tech Stack
-
-# \- \*\*Frontend:\*\* Vanilla HTML/CSS/JS (Linear-inspired dark UI, drag-and-drop upload, smart format pills) hosted on \*\*Vercel\*\*
-
-# \- \*\*Backend:\*\* Python + Flask + Gunicorn containerized with \*\*Docker\*\* and hosted on \*\*Render\*\*
-
-# \- \*\*Conversion Engines:\*\*
-
-# &#x20; - \*\*LibreOffice (`soffice`)\*\* — high-fidelity `DOCX`/`PPTX` → `PDF`
-
-# &#x20; - \*\*`pypdfium2`\*\* — crisp `PDF` page rendering to `PNG`/`JPEG` and visual `PPTX` slides
-
-# &#x20; - \*\*`pdf2docx`\*\* — layout-preserving `PDF` → `DOCX`
-
-# &#x20; - \*\*Tesseract OCR (`pytesseract`)\*\* — text extraction from images and image-only PDFs
-
-# &#x20; - \*\*Pillow, `python-docx`, `python-pptx`, ReportLab\*\* — image \& document assembly
-
-# 
-
-# \## Privacy
-
-# All uploaded files are processed in memory or temporary directories and are never stored.
-
+```bash
+cd backend
+pip install -r requirements.txt -r requirements-dev.txt
+ruff check .
+pytest -v
+python app.py
