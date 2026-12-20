@@ -33,7 +33,7 @@ jobs:
 
       - name: Run pytest suite
         working-directory: backend
-        run: pytest -v
+        run: python -m pytest -v
 
       - name: Verify Docker image builds
         run: docker build -t file-interconverter-api:ci ./backend
