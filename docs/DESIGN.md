@@ -55,8 +55,8 @@
 
 | Task | Current Status | Findings in Baseline Repo |
 | :--- | :--- | :--- |
-| A7 | Partial | `DISPATCH_TABLE` exists; missing `converters/` package, `config.py`, `GET /formats`, metadata/warnings on entries, and per-pair regression tests |
-| A1 | Missing | `app.js` uses `window.API_BASE_URL \|\| "https://file-interconverter-api-v2.onrender.com"`; `config.js` sets `window.APP_CONFIG.API_BASE_URL` to `...api.onrender.com` and is never loaded in `index.html`; no `/health` check |
+| A7 | Done (`19421a8`) | `converters/` package, `config.py`, `GET /formats`, `ConverterSpec` metadata, filename sanitization, 47 passing / 8 skipped regression & format tests |
+| A1 | Done | `frontend/index.html` loads `config.js` before `app.js`; `app.js` reads only `window.APP_CONFIG.API_BASE_URL` (no hardcoded fallback), checks `/health` on load with friendly unreachable status; Vercel setup documented in `README.md` (TODO: confirm live Render URL) |
 | A2 | Missing | `validators.py` checks zip magic & `word/`/`ppt/` prefix only; no entry cap, uncompressed cap, ratio cap, nested archive check, or path-traversal check |
 | A3 | Missing | `memory://` limiter with `get_remote_address`; no `ProxyFix`, `TRUSTED_PROXY_COUNT`, `RATELIMIT_STORAGE_URI`, startup warning, or `Retry-After` JSON 429 |
 | A4 | Missing (partial size cap) | `MAX_CONTENT_LENGTH` exists (`80 MB`); missing global deadline, per-file batch try/except + `manifest.json`, `gunicorn.conf.py`, LibreOffice semaphore |

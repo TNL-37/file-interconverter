@@ -1,6 +1,11 @@
-const API_BASE_URL = window.API_BASE_URL || "https://file-interconverter-api-v2.onrender.com";
-const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
-const MAX_BATCH_FILES = 5;
+const APP_CONFIG = window.APP_CONFIG || {};
+const API_BASE_URL = String(APP_CONFIG.API_BASE_URL || "").trim().replace(/\/+$/, "");
+const MAX_FILE_SIZE_MB = Number(APP_CONFIG.MAX_FILE_SIZE_MB) || 15;
+const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+const MAX_BATCH_FILES = Number(APP_CONFIG.MAX_BATCH_FILES) || 5;
+const HEALTH_TIMEOUT_MS = 45000;
+const UNREACHABLE_MESSAGE =
+  "Service unreachable right now. Please try again in a moment.";
 
 const dropzone = document.getElementById("dropzone");
 const fileInput = document.getElementById("fileInput");
@@ -64,7 +69,9 @@ function renderFiles() {
     const li = document.createElement("li");
     li.className = "file-item";
     const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
-    li.innerHTML = `<span>${file.name} (${sizeMB} MB)</span>`;
+    const label = document.createElement("span");
+    label.textContent = `${file.name} (${sizeMB} MB)`;
+    li.appendChild(label);
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
     removeBtn.setAttribute("aria-label", `Remove ${file.name}`);
@@ -78,7 +85,7 @@ function renderFiles() {
   });
 
   const minFiles = mode === "merge" ? 2 : 1;
-  convertBtn.disabled = selectedFiles.length < minFiles;
+  convertBtn.disabled = !API_BASE_URL || selectedFiles.length < minFiles;
   convertBtn.textContent =
     mode === "merge" ? "Merge Files" : mode === "batch" ? "Convert Batch (ZIP)" : "Convert";
   updateLossyWarning();
@@ -89,7 +96,7 @@ function addFiles(incoming) {
   const files = Array.from(incoming);
   for (const file of files) {
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setStatus(`"${file.name}" exceeds the 15 MB limit.`, "error");
+      setStatus(`"${file.name}" exceeds the ${MAX_FILE_SIZE_MB} MB limit.`, "error");
       continue;
     }
     if (mode === "single") {
@@ -103,6 +110,44 @@ function addFiles(incoming) {
     }
   }
   renderFiles();
+}
+
+async function checkBackendHealth() {
+  if (!API_BASE_URL) {
+    setStatus(
+      "API URL is missing in config.js. Service unreachable until configured.",
+      "error"
+    );
+    renderFiles();
+    return;
+  }
+
+  const healthController = new AbortController();
+  const timeoutId = setTimeout(() => healthController.abort(), HEALTH_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/health`, {
+      method: "GET",
+      cache: "no-store",
+      signal: healthController.signal,
+    });
+    if (!response.ok) {
+      throw new Error("Health check failed");
+    }
+    const payload = await response.json();
+    if (!payload || payload.status !== "ok") {
+      throw new Error("Unexpected health payload");
+    }
+    if (!controller && statusEl.textContent === UNREACHABLE_MESSAGE) {
+      setStatus("");
+    }
+  } catch {
+    if (!controller) {
+      setStatus(UNREACHABLE_MESSAGE, "error");
+    }
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 tabs.forEach((tab) => {
@@ -119,10 +164,10 @@ tabs.forEach((tab) => {
     }
     dropzoneHint.textContent =
       mode === "merge"
-        ? "Select 2–5 files (any supported formats) to merge into one output — Max 15 MB each"
+        ? `Select 2–${MAX_BATCH_FILES} files (any supported formats) to merge into one output — Max ${MAX_FILE_SIZE_MB} MB each`
         : mode === "batch"
-        ? "Select up to 5 files to convert into a single ZIP — Max 15 MB each"
-        : "PDF, DOCX, PPTX, TXT, PNG, JPEG — Max 15 MB per file";
+        ? `Select up to ${MAX_BATCH_FILES} files to convert into a single ZIP — Max ${MAX_FILE_SIZE_MB} MB each`
+        : `PDF, DOCX, PPTX, TXT, PNG, JPEG — Max ${MAX_FILE_SIZE_MB} MB per file`;
     setStatus("");
     renderFiles();
   });
@@ -160,6 +205,14 @@ cancelBtn.addEventListener("click", () => {
 });
 
 convertBtn.addEventListener("click", async () => {
+  if (!API_BASE_URL) {
+    setStatus(
+      "API URL is missing in config.js. Service unreachable until configured.",
+      "error"
+    );
+    return;
+  }
+
   const formData = new FormData();
   const target = targetSelect.value;
   formData.append("target_format", target);
@@ -188,7 +241,9 @@ convertBtn.addEventListener("click", async () => {
       let errMsg = `Request failed (${response.status})`;
       try {
         const data = await response.json();
-        if (data.error) errMsg = data.error;
+        if (data.error) {
+          errMsg = typeof data.error === "string" ? data.error : data.error.message || errMsg;
+        }
       } catch {
         // Non-JSON error body
       }
@@ -213,6 +268,8 @@ convertBtn.addEventListener("click", async () => {
   } catch (err) {
     if (err.name === "AbortError") {
       setStatus("Conversion cancelled.", "error");
+    } else if (err instanceof TypeError) {
+      setStatus(UNREACHABLE_MESSAGE, "error");
     } else {
       setStatus(err.message || "Conversion failed.", "error");
     }
@@ -222,3 +279,5 @@ convertBtn.addEventListener("click", async () => {
     renderFiles();
   }
 });
+
+checkBackendHealth();

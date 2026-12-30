@@ -32,6 +32,16 @@ A full-stack document and image conversion web app supporting single-file conver
 - **Cold Start:** The backend runs on Render's free tier; the first request after idle periods may take ~40 seconds to wake up.
 - **Privacy:** Uploaded files are processed in memory or ephemeral temporary directories deleted immediately after each request. Application code does not persist files, though standard hosting/platform access logs may retain request metadata.
 
+## Frontend API URL (Vercel)
+
+The frontend reads the backend URL exclusively from `frontend/config.js` (`window.APP_CONFIG.API_BASE_URL`).
+
+1. Open `frontend/config.js` and set `API_BASE_URL` to your live backend origin with **no trailing slash**.
+2. Commit and push to GitHub. Because Vercel serves the static `frontend/` directory directly (no build-time env injection into `config.js`), updating `frontend/config.js` and redeploying updates the live URL.
+3. Ensure the deployed Vercel origin is listed in the backend `ALLOWED_ORIGINS` environment variable on Render.
+
+> **TODO:** Confirm whether `https://file-interconverter-api.onrender.com` or `https://file-interconverter-api-v2.onrender.com` (or another URL) is the live Render backend URL.
+
 ## Local Development
 
 ```bash
