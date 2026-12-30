@@ -1,15 +1,21 @@
+"""Upload content validation and format normalization helpers."""
+
+from __future__ import annotations
+
 from io import BytesIO
 import zipfile
+
 from PIL import Image
 from pypdf import PdfReader
 
-# Guard against decompression bombs and free-tier OOM crashes
-Image.MAX_IMAGE_PIXELS = 25_000_000
-MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB per file
-MAX_BATCH_FILES = 5
-MAX_PDF_PAGES = 30
+from config import settings
 
-SUPPORTED_FORMATS = {"png", "jpeg", "pdf", "docx", "pptx", "txt"}
+# Guard against decompression bombs and free-tier OOM crashes.
+Image.MAX_IMAGE_PIXELS = settings.max_image_pixels
+MAX_FILE_SIZE_BYTES = settings.max_file_size_bytes
+MAX_BATCH_FILES = settings.max_batch_files
+MAX_PDF_PAGES = settings.max_pdf_pages
+SUPPORTED_FORMATS = set(settings.supported_formats)
 
 
 class ValidationError(ValueError):
@@ -17,12 +23,13 @@ class ValidationError(ValueError):
 
 
 def normalize_ext(ext: str) -> str:
-    ext = ext.lower().strip().lstrip(".")
-    return "jpeg" if ext == "jpg" else ext
+    """Normalize a file extension string to its canonical lowercase form."""
+    normalized = ext.lower().strip().lstrip(".")
+    return "jpeg" if normalized == "jpg" else normalized
 
 
 def validate_file_content(file_bytes: bytes, declared_ext: str) -> str:
-    """Verify actual file magic bytes/structure match the declared format."""
+    """Verify actual file magic bytes and structure match the declared format."""
     ext = normalize_ext(declared_ext)
     if ext not in SUPPORTED_FORMATS:
         raise ValidationError(f"Unsupported file format: {ext}")
@@ -31,7 +38,9 @@ def validate_file_content(file_bytes: bytes, declared_ext: str) -> str:
         raise ValidationError("Uploaded file is empty.")
 
     if len(file_bytes) > MAX_FILE_SIZE_BYTES:
-        raise ValidationError("File exceeds the 15 MB size limit.")
+        raise ValidationError(
+            f"File exceeds the {settings.max_file_size_mb} MB size limit."
+        )
 
     if ext == "pdf":
         if not file_bytes.startswith(b"%PDF-"):
@@ -39,9 +48,7 @@ def validate_file_content(file_bytes: bytes, declared_ext: str) -> str:
         try:
             reader = PdfReader(BytesIO(file_bytes))
             if len(reader.pages) > MAX_PDF_PAGES:
-                raise ValidationError(
-                    f"PDF exceeds the {MAX_PDF_PAGES}-page limit."
-                )
+                raise ValidationError(f"PDF exceeds the {MAX_PDF_PAGES}-page limit.")
         except ValidationError:
             raise
         except Exception as exc:

@@ -1,19 +1,29 @@
+"""Flask REST API entrypoint for stateless file conversions."""
+
+from __future__ import annotations
+
 from io import BytesIO
 import logging
-import os
+import re
 import time
 import zipfile
 
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, Response, jsonify, request, send_file
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from converters import ConversionTimeoutError, convert_file, merge_files
+from config import settings
+from converters import (
+    ConversionTimeoutError,
+    convert_file,
+    get_formats_payload,
+    merge_files,
+)
 from validators import (
     MAX_BATCH_FILES,
-    MAX_FILE_SIZE_BYTES,
     SUPPORTED_FORMATS,
     ValidationError,
     normalize_ext,
@@ -27,40 +37,53 @@ logging.basicConfig(
 logger = logging.getLogger("file-interconverter")
 
 app = Flask(__name__)
-# Allow up to MAX_BATCH_FILES * 15 MB + multipart overhead
-app.config["MAX_CONTENT_LENGTH"] = MAX_BATCH_FILES * MAX_FILE_SIZE_BYTES + (5 * 1024 * 1024)
-
-default_origins = (
-    "https://file-interconverter.vercel.app,"
-    "http://localhost:5173,"
-    "http://localhost:3000,"
-    "http://127.0.0.1:5500"
-)
-allowed_origins = [
-    o.strip()
-    for o in os.environ.get("ALLOWED_ORIGINS", default_origins).split(",")
-    if o.strip()
-]
-CORS(app, origins=allowed_origins)
+app.config["MAX_CONTENT_LENGTH"] = settings.max_content_length_bytes
+CORS(app, origins=list(settings.allowed_origins))
 
 limiter = Limiter(
     get_remote_address,
     app=app,
-    default_limits=["120 per hour"],
-    storage_uri="memory://",
+    default_limits=[settings.ratelimit_default],
+    storage_uri=settings.ratelimit_storage_uri,
 )
 
+_UNSAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_UNSAFE_EXT_RE = re.compile(r"[^A-Za-z0-9]+")
 
-def _send_bytes(data: bytes, filename: str, mimetype: str):
-    return send_file(
+
+def sanitize_download_filename(filename: str, fallback: str = "output") -> str:
+    """Return a safe ASCII filename free of path separators and header controls."""
+    cleaned = filename.replace("\\", "/").split("/")[-1]
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", "_", cleaned).strip()
+    if "." in cleaned:
+        raw_stem, raw_ext = cleaned.rsplit(".", 1)
+    else:
+        raw_stem, raw_ext = cleaned, ""
+
+    safe_stem = _UNSAFE_STEM_RE.sub("_", raw_stem).strip("._-")[:100]
+    safe_ext = _UNSAFE_EXT_RE.sub("", raw_ext.lower())[:16]
+    if not safe_stem:
+        safe_stem = fallback
+    return f"{safe_stem}.{safe_ext}" if safe_ext else safe_stem
+
+
+def build_response(data: bytes, filename: str, mimetype: str) -> Response:
+    """Build a download response with sanitized Content-Disposition and safety headers."""
+    safe_name = sanitize_download_filename(filename)
+    resp = send_file(
         BytesIO(data),
         mimetype=mimetype,
         as_attachment=True,
-        download_name=filename,
+        download_name=safe_name,
     )
+    resp.headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
-def _parse_and_validate_upload(file_storage) -> tuple[bytes, str, str]:
+def _parse_and_validate_upload(file_storage: FileStorage) -> tuple[bytes, str, str]:
+    """Read and validate an uploaded FileStorage object."""
     if not file_storage.filename or "." not in file_storage.filename:
         raise ValidationError("Invalid filename.")
     base_name, raw_ext = file_storage.filename.rsplit(".", 1)
@@ -70,23 +93,37 @@ def _parse_and_validate_upload(file_storage) -> tuple[bytes, str, str]:
 
 
 @app.errorhandler(RequestEntityTooLarge)
-def handle_large_upload(_err):
+def handle_large_upload(_err: RequestEntityTooLarge) -> tuple[Response, int]:
+    """Return 413 JSON response when the request payload exceeds limits."""
     return jsonify({"error": "Upload exceeds the maximum allowed size."}), 413
 
 
 @app.errorhandler(429)
-def handle_rate_limit(_err):
-    return jsonify({"error": "Too many requests. Please wait a moment and try again."}), 429
+def handle_rate_limit(_err: Exception) -> tuple[Response, int]:
+    """Return 429 JSON response when a client exceeds rate limits."""
+    return (
+        jsonify({"error": "Too many requests. Please wait a moment and try again."}),
+        429,
+    )
 
 
 @app.route("/health", methods=["GET"])
-def health():
+def health() -> Response:
+    """Return service liveness status."""
     return jsonify({"status": "ok"})
 
 
+@app.route("/formats", methods=["GET"])
+@limiter.limit(settings.ratelimit_formats)
+def formats() -> Response:
+    """Return supported conversion matrix, lossy warnings, limits, and feature flags."""
+    return jsonify(get_formats_payload())
+
+
 @app.route("/convert", methods=["POST"])
-@limiter.limit("20 per minute")
-def convert():
+@limiter.limit(settings.ratelimit_convert)
+def convert() -> Response | tuple[Response, int]:
+    """Validate and convert a single uploaded file into the target format."""
     if "file" not in request.files:
         return jsonify({"error": "No file uploaded."}), 400
 
@@ -96,11 +133,15 @@ def convert():
 
     start = time.perf_counter()
     try:
-        file_bytes, source, base_name = _parse_and_validate_upload(request.files["file"])
-        data, download_name, mimetype = convert_file(file_bytes, source, target, base_name)
+        file_bytes, source, base_name = _parse_and_validate_upload(
+            request.files["file"]
+        )
+        data, download_name, mimetype = convert_file(
+            file_bytes, source, target, base_name
+        )
         elapsed_ms = int((time.perf_counter() - start) * 1000)
         logger.info("convert %s->%s ok (%dms)", source, target, elapsed_ms)
-        return _send_bytes(data, download_name, mimetype)
+        return build_response(data, download_name, mimetype)
     except ValidationError as exc:
         return jsonify({"error": str(exc)}), 400
     except ConversionTimeoutError as exc:
@@ -112,13 +153,17 @@ def convert():
 
 
 @app.route("/convert-batch", methods=["POST"])
-@limiter.limit("10 per minute")
-def convert_batch():
+@limiter.limit(settings.ratelimit_batch)
+def convert_batch() -> Response | tuple[Response, int]:
+    """Validate and convert multiple files into a single ZIP archive."""
     files = request.files.getlist("files")
     if not files:
         return jsonify({"error": "No files uploaded."}), 400
     if len(files) > MAX_BATCH_FILES:
-        return jsonify({"error": f"Maximum {MAX_BATCH_FILES} files allowed per batch."}), 400
+        return (
+            jsonify({"error": f"Maximum {MAX_BATCH_FILES} files allowed per batch."}),
+            400,
+        )
 
     target = normalize_ext(request.form.get("target_format", ""))
     if target not in SUPPORTED_FORMATS:
@@ -132,15 +177,20 @@ def convert_batch():
             for idx, f in enumerate(files, 1):
                 file_bytes, source, base_name = _parse_and_validate_upload(f)
                 data, out_name, _ = convert_file(file_bytes, source, target, base_name)
-                if out_name in used_names:
-                    stem, ext = out_name.rsplit(".", 1)
-                    out_name = f"{stem}_{idx}.{ext}"
-                used_names.add(out_name)
-                zf.writestr(out_name, data)
+                safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
+                if safe_out in used_names:
+                    stem, ext = safe_out.rsplit(".", 1)
+                    safe_out = f"{stem}_{idx}.{ext}"
+                used_names.add(safe_out)
+                zf.writestr(safe_out, data)
 
         elapsed_ms = int((time.perf_counter() - start) * 1000)
-        logger.info("convert-batch (%d files -> %s) ok (%dms)", len(files), target, elapsed_ms)
-        return _send_bytes(zip_buf.getvalue(), f"converted_{target}s.zip", "application/zip")
+        logger.info(
+            "convert-batch (%d files -> %s) ok (%dms)", len(files), target, elapsed_ms
+        )
+        return build_response(
+            zip_buf.getvalue(), f"converted_{target}s.zip", "application/zip"
+        )
     except ValidationError as exc:
         return jsonify({"error": str(exc)}), 400
     except ConversionTimeoutError as exc:
@@ -148,17 +198,24 @@ def convert_batch():
         return jsonify({"error": str(exc)}), 504
     except Exception:
         logger.exception("convert-batch failed unexpectedly")
-        return jsonify({"error": "Batch conversion failed due to an internal error."}), 500
+        return (
+            jsonify({"error": "Batch conversion failed due to an internal error."}),
+            500,
+        )
 
 
 @app.route("/merge", methods=["POST"])
-@limiter.limit("10 per minute")
-def merge():
+@limiter.limit(settings.ratelimit_merge)
+def merge() -> Response | tuple[Response, int]:
+    """Validate and merge 2..MAX_BATCH_FILES files into a single target output."""
     files = request.files.getlist("files")
     if len(files) < 2:
         return jsonify({"error": "Upload at least 2 files to merge."}), 400
     if len(files) > MAX_BATCH_FILES:
-        return jsonify({"error": f"Maximum {MAX_BATCH_FILES} files allowed per merge."}), 400
+        return (
+            jsonify({"error": f"Maximum {MAX_BATCH_FILES} files allowed per merge."}),
+            400,
+        )
 
     target = normalize_ext(request.form.get("target_format", ""))
     if target not in SUPPORTED_FORMATS:
@@ -170,7 +227,7 @@ def merge():
         data, download_name, mimetype = merge_files(validated, target)
         elapsed_ms = int((time.perf_counter() - start) * 1000)
         logger.info("merge (%d files -> %s) ok (%dms)", len(files), target, elapsed_ms)
-        return _send_bytes(data, download_name, mimetype)
+        return build_response(data, download_name, mimetype)
     except ValidationError as exc:
         return jsonify({"error": str(exc)}), 400
     except ConversionTimeoutError as exc:
@@ -182,5 +239,4 @@ def merge():
 
 
 if __name__ == "__main__":
-    debug_mode = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
-    app.run(debug=debug_mode, port=int(os.environ.get("PORT", "5000")))
+    app.run(debug=settings.flask_debug, port=settings.port)
