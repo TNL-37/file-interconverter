@@ -1,0 +1,80 @@
+# File Interconverter — Architecture & Audit (`docs/DESIGN.md`)
+
+**Baseline commit:** `a515205` (`Run pytest via python -m so backend is on sys.path`)
+**Audit date:** 2026-12-31
+
+## 1. Current Architecture
+
+- **Backend (`backend/`):** Flask + Gunicorn REST API (`app.py`, `converters.py`, `validators.py`) packaged in `backend/Dockerfile` (`python:3.11-slim` with `libreoffice`, `fonts-dejavu`, `fonts-liberation`, `tesseract-ocr`, `curl`). Stateless: files are processed in memory (`BytesIO`) or scoped `tempfile.TemporaryDirectory()` blocks and not persisted.
+- **Frontend (`frontend/`):** Vanilla HTML/CSS/JS (`index.html`, `app.js`, `config.js`, `style.css`), deployed on Vercel.
+- **Endpoints today:**
+  - `GET /health` — returns `{"status": "ok"}`.
+  - `POST /convert` — single file conversion (`20 per minute`).
+  - `POST /convert-batch` — 1–5 files returned as a ZIP (`10 per minute`).
+  - `POST /merge` — 2–5 files merged into one target (`10 per minute`).
+  - Default rate limit: `120 per hour`, `storage_uri="memory://"`, keyed by `get_remote_address` (no `ProxyFix`).
+- **Limits today:** `15 MB` per file, `5` files max per batch/merge, `MAX_CONTENT_LENGTH = 80 MB` (`5 * 15 MB + 5 MB`), `30` PDF pages, `Image.MAX_IMAGE_PIXELS = 25_000_000`, `90s` LibreOffice timeout, `120s` Gunicorn timeout (`--workers 2 --threads 4`).
+- **Licensing note:** `pdf2docx==0.5.8` depends on `PyMuPDF` (`AGPL-3.0`). No `LICENSE` file exists yet.
+
+## 2. Baseline Audit Results (Phase 0.1)
+
+| Check | Result | Notes |
+| :--- | :--- | :--- |
+| Local venv Python | `Python 3.14.7` | Dockerfile & CI target `Python 3.11` |
+| `ruff check backend` | `All checks passed!` | `ruff==0.11.2` |
+| `ruff format --check backend` | `4 files would be reformatted` | `app.py`, `converters.py`, `validators.py`, `tests/test_api.py` |
+| `pytest -v` (before installing missing deps) | Collection error | `ModuleNotFoundError: No module named 'flask_limiter'` |
+| `pytest -v` (after installing 4 missing deps) | `9 passed, 1 warning in 2.55s` | `FutureWarning`: `fitz` API deprecated; keeping local `pillow==13.0.0` |
+| Local system binaries | `soffice`, `tesseract`, `gs`: NOT FOUND | `pdftoppm` found via MiKTeX |
+| Docker daemon | Not running | `dockerDesktopLinuxEngine` pipe not found |
+| Dependency dry-run findings (Py 3.14) | Warnings observed | `pypdfium2==4.30.1` yanked (`crbug.com/387277993`); `pillow==11.1.0` falls back to `.tar.gz`; `pdf2docx==0.5.8` pulls `PyMuPDF-2.3`, `pymupdf-layout-2.3`, `pymupdf4llm-2.3`, `onnxruntime-1.32.0`, `opencv-python-headless-5.1.0.95`, `numpy-2.6.0` |
+
+## 3. Current Conversion Matrix (`DISPATCH_TABLE`)
+
+`backend/converters.py` defines **36 routes** (30 non-identity + 6 identity pass-through/re-encode routes).
+
+| Source → Target | Count | Implementation / Engine | Fidelity Notes |
+| :--- | :---: | :--- | :--- |
+| `png/jpeg → png/jpeg/pdf` | 6 | Pillow (`_img_to_img_or_pdf`) | `RGBA`/`P` converted to `RGB` without white fill; no EXIF transpose |
+| `png/jpeg → docx` | 2 | Pillow + `python-docx` (`images_to_docx`) | Scales width to `Inches(6.2)` only; no height fit |
+| `png/jpeg → pptx` | 2 | Pillow + `python-pptx` (`images_to_pptx`) | Slide sized to first image aspect ratio (`0.35..2.0`) |
+| `png/jpeg → txt` | 2 | `pytesseract` (`extract_text`) | English OCR only; no language param |
+| `docx/pptx → pdf` | 2 | LibreOffice headless (`convert_with_libreoffice`) | Unique `-env:UserInstallation`; no process-group kill or `resource` caps |
+| `pdf → docx` | 1 | `pdf2docx` with `pypdfium2` + `images_to_docx` fallback | Fallback catches broad `Exception` |
+| `pdf → pptx` | 1 | `pypdfium2` (scale `2.0`) + `images_to_pptx` | Lossy image slides; slide size follows page 1 only |
+| `pdf/docx/pptx/txt → png/jpeg` | 8 | `_to_pdf_bytes` + `pypdfium2` + `pack_images` | Single image or ZIP; `RGBA`→`JPEG` without white fill |
+| `txt → txt/pdf/docx/pptx` | 4 | `extract_text` + ReportLab / `python-docx` / `python-pptx` | ReportLab fixed `width=88` wrap; `DejaVuSans` or `arial.ttf` |
+| `pdf → txt` | 1 | `pypdf` with `pypdfium2` + `pytesseract` OCR fallback | OCR runs only if extracted text is empty |
+| `docx → txt/pptx` | 2 | `python-docx` (paragraphs + tables) | Misses headers/footers, text boxes, list markers |
+| `pptx → txt/docx` | 2 | `python-pptx` (text frames + tables) | Misses grouped shapes and speaker notes |
+| `pdf→pdf`, `docx→docx`, `pptx→pptx` | 3 | Identity pass-through | Returns input bytes unchanged |
+
+**Total:** 36 routes (30 non-identity + 6 identity).
+
+## 4. Phase 0.2 Audit Status
+
+| Task | Current Status | Findings in Baseline Repo |
+| :--- | :--- | :--- |
+| A7 | Partial | `DISPATCH_TABLE` exists; missing `converters/` package, `config.py`, `GET /formats`, metadata/warnings on entries, and per-pair regression tests |
+| A1 | Missing | `app.js` uses `window.API_BASE_URL \|\| "https://file-interconverter-api-v2.onrender.com"`; `config.js` sets `window.APP_CONFIG.API_BASE_URL` to `...api.onrender.com` and is never loaded in `index.html`; no `/health` check |
+| A2 | Missing | `validators.py` checks zip magic & `word/`/`ppt/` prefix only; no entry cap, uncompressed cap, ratio cap, nested archive check, or path-traversal check |
+| A3 | Missing | `memory://` limiter with `get_remote_address`; no `ProxyFix`, `TRUSTED_PROXY_COUNT`, `RATELIMIT_STORAGE_URI`, startup warning, or `Retry-After` JSON 429 |
+| A4 | Missing (partial size cap) | `MAX_CONTENT_LENGTH` exists (`80 MB`); missing global deadline, per-file batch try/except + `manifest.json`, `gunicorn.conf.py`, LibreOffice semaphore |
+| A5 | Partial | Unique `-env:UserInstallation` and `TemporaryDirectory` exist; missing `--norestore --nolockcheck --nodefault`, process-group kill, `resource` limits, leak test |
+| A6 | Missing | Error responses return `{"error": "string"}`, not `{"error": {"code": "...", "message": "..."}}` |
+| A8 | Missing | Plain text logs; no JSON logger or `X-Request-ID` (existing logs do not include filenames/contents) |
+| A9 | Partial | 9 tests exist in `backend/tests/test_api.py`; missing `unit`/`integration` markers, Docker-internal integration CI job, coverage report/threshold |
+| A10 | Partial | `.github/workflows/ci.yml` has ruff check, pytest, docker build; README has CI badge; missing `ruff format --check`, `pip-audit`, pinned base tag/digest, Dependabot. Verify raw indentation in `ci.yml` during A10 |
+| A11 | Partial | Has `AbortController`, keyboard dropzone, ARIA live status, 15 MB check; missing ES modules, ESLint/Prettier, upload progress, retry/backoff, `/health` warm-up, Playwright test. Verify raw line 14 selector in `style.css` during A11 |
+| A12 | Partial | Has word-boundary TXT→PPTX (no slide cap), DOCX/PPTX tables, `DejaVuSans` fallback, `expandtabs(4)`. Missing headers/footers/text boxes, grouped shapes/speaker notes, Devanagari font + `stringWidth` wrap, tall image fit, per-page PDF→PPTX size, EXIF transpose, white background for alpha→JPEG |
+| A13 | Partial | README exists with CI badge and privacy wording; missing Mermaid diagram, screenshot placeholders, env table, deployment guide, `CONTRIBUTING.md`, Licensing section, matrix typo fix (`DOC / PDF → PNG / JPEG`) |
+| A14 | Missing | No API security headers, no `vercel.json` CSP/security headers, no temp-leak test |
+| B1 | Partial | Hardcoded notices in `app.js`; not driven by `/formats`, no `mode` selector |
+| B2–B11 | Missing | Not present in baseline |
+| B12 | Partial | Font registration is cached via `pdfmetrics.getRegisteredFontNames()` |
+| C1–C17 | Missing | Not present in baseline |
+
+## 5. Known Constraints & Open Questions
+
+- Local machine has Python 3.14.7 without `soffice`, `tesseract`, `gs`, or a running Docker daemon; LibreOffice/Tesseract/Docker integration tests must run in Docker or CI until Docker Desktop is started.
+- Need user confirmation on live Render backend URL (`api` vs `api-v2`) in **A1** and license choice (considering PyMuPDF `AGPL-3.0`) in **A13**.
