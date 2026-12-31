@@ -10,7 +10,7 @@ import time
 from typing import Any
 import zipfile
 
-from flask import Flask, Response, jsonify, request, send_file
+from flask import Flask, Response, g, jsonify, request, send_file
 from flask_cors import CORS
 from flask_limiter import Limiter
 from werkzeug.datastructures import FileStorage
@@ -26,6 +26,12 @@ from converters import (
     merge_files,
 )
 from errors import error_response, resolve_error
+from observability import (
+    REQUEST_ID_HEADER,
+    configure_json_logging,
+    sanitize_request_id,
+    size_bucket,
+)
 from rate_limit import (
     configure_proxy_fix,
     extract_retry_after_seconds,
@@ -39,11 +45,7 @@ from validators import (
     validate_file_content,
 )
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
-logger = logging.getLogger("file-interconverter")
+logger = configure_json_logging(logging.INFO)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = settings.max_content_length_bytes
@@ -66,20 +68,127 @@ limiter = Limiter(
     headers_enabled=False,
 )
 
+_UNSAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_UNSAFE_EXT_RE = re.compile(r"[^A-Za-z0-9]+")
+_ALLOWED_CTX_KEYS = {
+    "source_format",
+    "target_format",
+    "size_bucket",
+    "outcome",
+    "error_code",
+    "error_type",
+    "file_count",
+    "succeeded",
+    "failed",
+}
+
+
+def _set_log_ctx(**kwargs: Any) -> None:
+    """Store privacy-safe request metadata on flask.g for structured logging."""
+    ctx = getattr(g, "log_ctx", None)
+    if ctx is None:
+        ctx = {}
+        g.log_ctx = ctx
+    for key, value in kwargs.items():
+        if key in _ALLOWED_CTX_KEYS:
+            ctx[key] = value
+
+
+def _record_input_size(num_bytes: int) -> None:
+    """Store the coarsened input byte bucket for the current request."""
+    _set_log_ctx(size_bucket=size_bucket(num_bytes))
+
+
+def _record_error_code(code: str) -> None:
+    """Record a catalog error code for the current request log line."""
+    safe_code, _, _ = resolve_error(code)
+    _set_log_ctx(error_code=safe_code)
+
+
+def _derive_outcome(status_code: int, ctx: dict[str, Any]) -> str:
+    """Map an HTTP status code or explicit context override to a log outcome."""
+    explicit = ctx.get("outcome")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    if status_code < 400:
+        return "ok"
+    if status_code == 429:
+        return "rate_limited"
+    if status_code == 503:
+        return "busy"
+    if status_code == 504:
+        return "timeout"
+    return "error"
+
+
+@app.before_request
+def start_request_context() -> None:
+    """Initialize request ID, timer, and privacy-safe logging metadata."""
+    g.req_start = time.perf_counter()
+    g.request_id = sanitize_request_id(request.headers.get(REQUEST_ID_HEADER))
+    g.log_ctx = {}
+
 
 @app.after_request
-def attach_rate_limit_headers(response: Response) -> Response:
-    """Attach X-RateLimit-* headers without overwriting Retry-After on 200/503."""
+def finalize_response_and_log(response: Response) -> Response:
+    """Attach X-Request-ID and X-RateLimit-* headers and emit a JSON log line."""
+    req_id = getattr(g, "request_id", None) or sanitize_request_id(None)
+    response.headers[REQUEST_ID_HEADER] = req_id
+
     current = limiter.current_limit
     if current is not None:
         response.headers.setdefault("X-RateLimit-Limit", str(current.limit.amount))
         response.headers.setdefault("X-RateLimit-Remaining", str(current.remaining))
         response.headers.setdefault("X-RateLimit-Reset", str(current.reset_at))
+
+    ctx: dict[str, Any] = getattr(g, "log_ctx", None) or {}
+    error_code = ctx.get("error_code")
+    if error_code is None and response.status_code >= 400 and response.is_json:
+        payload = response.get_json(silent=True)
+        if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+            raw_code = payload["error"].get("code")
+            if isinstance(raw_code, str) and raw_code:
+                error_code = resolve_error(raw_code)[0]
+
+    req_start = getattr(g, "req_start", None)
+    duration_ms = (
+        int((time.perf_counter() - req_start) * 1000) if req_start is not None else 0
+    )
+    # Use the Flask URL rule rather than request.path so filenames or secrets
+    # accidentally placed in unmatched URLs are never logged.
+    route = request.url_rule.rule if request.url_rule is not None else "unmatched"
+    src = ctx.get("source_format")
+    tgt = ctx.get("target_format")
+    conversion = f"{src}->{tgt}" if src and tgt else None
+    bucket = ctx.get("size_bucket") or size_bucket(request.content_length)
+    outcome = _derive_outcome(response.status_code, ctx)
+
+    event: dict[str, Any] = {
+        "request_id": req_id,
+        "route": route,
+        "method": request.method,
+        "source_format": src,
+        "target_format": tgt,
+        "conversion": conversion,
+        "size_bucket": bucket,
+        "duration_ms": duration_ms,
+        "status_code": response.status_code,
+        "outcome": outcome,
+        "error_code": error_code,
+    }
+    for optional_key in ("error_type", "file_count", "succeeded", "failed"):
+        if optional_key in ctx:
+            event[optional_key] = ctx[optional_key]
+
+    level = (
+        logging.ERROR
+        if response.status_code >= 500
+        else logging.WARNING
+        if response.status_code >= 400
+        else logging.INFO
+    )
+    logger.log(level, "request_completed", extra={"event": event})
     return response
-
-
-_UNSAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
-_UNSAFE_EXT_RE = re.compile(r"[^A-Za-z0-9]+")
 
 
 def sanitize_download_filename(filename: str, fallback: str = "output") -> str:
@@ -121,6 +230,8 @@ def _read_bounded_bytes(file_storage: FileStorage, max_bytes: int) -> bytes:
 def _parse_and_validate_upload(
     file_storage: FileStorage,
     pre_read_bytes: bytes | None = None,
+    *,
+    record_size: bool = False,
 ) -> tuple[bytes, str, str]:
     """Read and validate an uploaded FileStorage object."""
     if not file_storage.filename or "." not in file_storage.filename:
@@ -131,16 +242,18 @@ def _parse_and_validate_upload(
         if pre_read_bytes is not None
         else _read_bounded_bytes(file_storage, settings.max_file_size_bytes)
     )
+    if record_size:
+        _record_input_size(len(file_bytes))
     source = validate_file_content(file_bytes, raw_ext)
     return file_bytes, source, base_name
 
 
 def _read_multi_uploads(
     files: list[FileStorage],
-) -> tuple[list[tuple[FileStorage, bytes]], bool]:
+) -> tuple[list[tuple[FileStorage, bytes]], bool, int]:
     """Read multiple uploads while enforcing the combined byte budget.
 
-    Returns ``(entries, exceeded_total_cap)``.
+    Returns ``(entries, exceeded_total_cap, total_bytes_read)``.
     """
     entries: list[tuple[FileStorage, bytes]] = []
     total_bytes = 0
@@ -148,9 +261,9 @@ def _read_multi_uploads(
         chunk = _read_bounded_bytes(f, settings.max_file_size_bytes)
         total_bytes += len(chunk)
         if total_bytes > settings.max_batch_total_bytes:
-            return [], True
+            return [], True, total_bytes
         entries.append((f, chunk))
-    return entries, False
+    return entries, False, total_bytes
 
 
 def _make_manifest_item(
@@ -181,24 +294,28 @@ def _make_manifest_item(
 @app.errorhandler(RequestEntityTooLarge)
 def handle_large_upload(_err: RequestEntityTooLarge) -> tuple[Response, int]:
     """Return 413 JSON response when the request payload exceeds limits."""
+    _record_error_code("FILE_TOO_LARGE")
     return error_response("FILE_TOO_LARGE")
 
 
 @app.errorhandler(404)
 def handle_not_found(_err: HTTPException) -> tuple[Response, int]:
     """Return 404 JSON response for unknown routes."""
+    _record_error_code("NOT_FOUND")
     return error_response("NOT_FOUND")
 
 
 @app.errorhandler(405)
 def handle_method_not_allowed(_err: HTTPException) -> tuple[Response, int]:
     """Return 405 JSON response for disallowed HTTP methods."""
+    _record_error_code("METHOD_NOT_ALLOWED")
     return error_response("METHOD_NOT_ALLOWED")
 
 
 @app.errorhandler(429)
 def handle_rate_limit(err: Exception) -> tuple[Response, int]:
     """Return 429 JSON response with Retry-After when a client exceeds rate limits."""
+    _record_error_code("RATE_LIMITED")
     retry_after = extract_retry_after_seconds(err)
     return error_response("RATE_LIMITED", retry_after=retry_after)
 
@@ -208,13 +325,24 @@ def handle_http_exception(err: HTTPException) -> tuple[Response, int]:
     """Return safe JSON envelope for any other Werkzeug HTTP exception."""
     status_code = err.code or 500
     code = "INTERNAL_ERROR" if status_code >= 500 else "VALIDATION_ERROR"
+    _record_error_code(code)
     return error_response(code, status=status_code)
 
 
 @app.errorhandler(Exception)
-def handle_unexpected_exception(_err: Exception) -> tuple[Response, int]:
+def handle_unexpected_exception(err: Exception) -> tuple[Response, int]:
     """Return safe 500 JSON envelope without leaking raw exception details."""
-    logger.exception("unhandled exception")
+    _set_log_ctx(error_code="INTERNAL_ERROR", error_type=type(err).__name__)
+    logger.error(
+        "unhandled_exception",
+        extra={
+            "event": {
+                "request_id": getattr(g, "request_id", None),
+                "error_code": "INTERNAL_ERROR",
+                "error_type": type(err).__name__,
+            }
+        },
+    )
     return error_response("INTERNAL_ERROR")
 
 
@@ -237,33 +365,35 @@ def formats() -> Response:
 def convert() -> Response | tuple[Response, int]:
     """Validate and convert a single uploaded file into the target format."""
     if "file" not in request.files:
+        _record_error_code("VALIDATION_ERROR")
         return error_response("VALIDATION_ERROR", "No file uploaded.")
 
     target = normalize_ext(request.form.get("target_format", ""))
     if target not in SUPPORTED_FORMATS:
+        _record_error_code("UNSUPPORTED_FORMAT")
         return error_response("UNSUPPORTED_FORMAT", "Unsupported target format.")
+    _set_log_ctx(target_format=target)
 
-    start = time.perf_counter()
     try:
         file_bytes, source, base_name = _parse_and_validate_upload(
-            request.files["file"]
+            request.files["file"], record_size=True
         )
+        _set_log_ctx(source_format=source)
         data, download_name, mimetype = convert_file(
             file_bytes, source, target, base_name
         )
-        elapsed_ms = int((time.perf_counter() - start) * 1000)
-        logger.info("convert %s->%s ok (%dms)", source, target, elapsed_ms)
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
+        _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
     except ServiceBusyError as exc:
-        logger.warning("convert service_busy")
+        _record_error_code("SERVICE_BUSY")
         return error_response("SERVICE_BUSY", retry_after=exc.retry_after)
     except ConversionTimeoutError:
-        logger.warning("convert timeout")
+        _record_error_code("TIMEOUT")
         return error_response("TIMEOUT")
-    except Exception:
-        logger.exception("convert failed unexpectedly")
+    except Exception as exc:
+        _set_log_ctx(error_code="CONVERSION_FAILED", error_type=type(exc).__name__)
         return error_response("CONVERSION_FAILED")
 
 
@@ -273,8 +403,10 @@ def convert_batch() -> Response | tuple[Response, int]:
     """Convert multiple files into a ZIP with successful outputs and manifest.json."""
     files = request.files.getlist("files")
     if not files:
+        _record_error_code("VALIDATION_ERROR")
         return error_response("VALIDATION_ERROR", "No files uploaded.")
     if len(files) > settings.max_batch_files:
+        _record_error_code("VALIDATION_ERROR")
         return error_response(
             "VALIDATION_ERROR",
             f"Maximum {settings.max_batch_files} files allowed per batch.",
@@ -282,18 +414,22 @@ def convert_batch() -> Response | tuple[Response, int]:
 
     target = normalize_ext(request.form.get("target_format", ""))
     if target not in SUPPORTED_FORMATS:
+        _record_error_code("UNSUPPORTED_FORMAT")
         return error_response("UNSUPPORTED_FORMAT", "Unsupported target format.")
+    _set_log_ctx(target_format=target, file_count=len(files))
 
-    uploads, exceeded = _read_multi_uploads(files)
+    uploads, exceeded, total_bytes = _read_multi_uploads(files)
+    _record_input_size(total_bytes)
     if exceeded:
+        _record_error_code("FILE_TOO_LARGE")
         return error_response(
             "FILE_TOO_LARGE",
             f"Total upload exceeds the {settings.max_batch_total_mb} MB batch limit.",
         )
 
-    start = time.perf_counter()
     deadline = time.monotonic() + settings.batch_budget_sec
     manifest_items: list[dict[str, Any]] = []
+    seen_sources: set[str] = set()
     succeeded = 0
     failed = 0
     used_names: set[str] = {"manifest.json"}
@@ -327,6 +463,7 @@ def convert_batch() -> Response | tuple[Response, int]:
                 file_bytes, source, base_name = _parse_and_validate_upload(
                     file_storage, pre_read_bytes=raw_bytes
                 )
+                seen_sources.add(source)
                 data, out_name, _ = convert_file(file_bytes, source, target, base_name)
                 safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
                 if safe_out in used_names:
@@ -378,9 +515,9 @@ def convert_batch() -> Response | tuple[Response, int]:
                         "TIMEOUT",
                     )
                 )
-            except Exception:
+            except Exception as exc:
                 failed += 1
-                logger.warning("convert-batch item failed outcome=error")
+                _set_log_ctx(error_type=type(exc).__name__)
                 manifest_items.append(
                     _make_manifest_item(
                         idx,
@@ -401,14 +538,16 @@ def convert_batch() -> Response | tuple[Response, int]:
         }
         zf.writestr("manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
 
-    elapsed_ms = int((time.perf_counter() - start) * 1000)
-    logger.info(
-        "convert-batch total=%d succeeded=%d failed=%d target=%s (%dms)",
-        len(uploads),
-        succeeded,
-        failed,
-        target,
-        elapsed_ms,
+    batch_source = (
+        next(iter(seen_sources))
+        if len(seen_sources) == 1
+        else ("mixed" if seen_sources else None)
+    )
+    _set_log_ctx(
+        source_format=batch_source,
+        succeeded=succeeded,
+        failed=failed,
+        outcome="ok" if failed == 0 else "partial_error",
     )
     return build_response(
         zip_buf.getvalue(), f"converted_{target}s.zip", "application/zip"
@@ -421,8 +560,10 @@ def merge() -> Response | tuple[Response, int]:
     """Validate and merge 2..MAX_BATCH_FILES files into a single target output."""
     files = request.files.getlist("files")
     if len(files) < 2:
+        _record_error_code("VALIDATION_ERROR")
         return error_response("VALIDATION_ERROR", "Upload at least 2 files to merge.")
     if len(files) > settings.max_batch_files:
+        _record_error_code("VALIDATION_ERROR")
         return error_response(
             "VALIDATION_ERROR",
             f"Maximum {settings.max_batch_files} files allowed per merge.",
@@ -430,16 +571,19 @@ def merge() -> Response | tuple[Response, int]:
 
     target = normalize_ext(request.form.get("target_format", ""))
     if target not in SUPPORTED_FORMATS:
+        _record_error_code("UNSUPPORTED_FORMAT")
         return error_response("UNSUPPORTED_FORMAT", "Unsupported target format.")
+    _set_log_ctx(target_format=target, file_count=len(files))
 
-    uploads, exceeded = _read_multi_uploads(files)
+    uploads, exceeded, total_bytes = _read_multi_uploads(files)
+    _record_input_size(total_bytes)
     if exceeded:
+        _record_error_code("FILE_TOO_LARGE")
         return error_response(
             "FILE_TOO_LARGE",
             f"Total upload exceeds the {settings.max_batch_total_mb} MB merge limit.",
         )
 
-    start = time.perf_counter()
     deadline = time.monotonic() + settings.merge_budget_sec
     try:
         with conversion_deadline(deadline):
@@ -447,22 +591,22 @@ def merge() -> Response | tuple[Response, int]:
                 _parse_and_validate_upload(f, pre_read_bytes=raw_bytes)
                 for f, raw_bytes in uploads
             ]
+            sources = {src for _, src, _ in validated}
+            merge_source = next(iter(sources)) if len(sources) == 1 else "mixed"
+            _set_log_ctx(source_format=merge_source)
             data, download_name, mimetype = merge_files(validated, target)
-        elapsed_ms = int((time.perf_counter() - start) * 1000)
-        logger.info(
-            "merge (%d files -> %s) ok (%dms)", len(uploads), target, elapsed_ms
-        )
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
+        _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
     except ServiceBusyError as exc:
-        logger.warning("merge service_busy")
+        _record_error_code("SERVICE_BUSY")
         return error_response("SERVICE_BUSY", retry_after=exc.retry_after)
     except ConversionTimeoutError:
-        logger.warning("merge timeout")
+        _record_error_code("TIMEOUT")
         return error_response("TIMEOUT")
-    except Exception:
-        logger.exception("merge failed unexpectedly")
+    except Exception as exc:
+        _set_log_ctx(error_code="CONVERSION_FAILED", error_type=type(exc).__name__)
         return error_response("CONVERSION_FAILED")
 
 
