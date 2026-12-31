@@ -79,7 +79,8 @@
 | B7 | Done | Allowlisted OCR language selection (`ocr_lang`) via `ContextVar` in `converters/options.py` propagated to `pytesseract.image_to_string(lang=...)`, `ocr_languages` + `features.ocr_lang` in `/formats`, unit/API tests |
 | B8 | Done | Optional PDF metadata stripping (`strip_metadata=true`) via `strip_pdf_metadata()` in `converters/pdf.py` across `/convert`, `/convert-batch`, and `/merge` (`features.strip_metadata` in `/formats`), unit/API tests |
 | B9 | Done | Optional proportional image resize (`max_dim` 100–4096 px) via `ContextVar` in `converters/options.py` applied with `Image.Resampling.LANCZOS` in `converters/image.py` (`image_max_dim` + `features.image_resize` in `/formats`), unit/API tests |
-| B10–B11 | Missing | Not present in baseline |
+| B10 | Done | Optional clockwise PDF rotation (`rotate=90|180|270`) via `rotate_pdf_pages()` in `converters/pdf.py` across `/convert`, `/convert-batch`, and `/merge` (`features.pdf_rotate` in `/formats`), unit/API tests |
+| B11 | Done | Removed duplicate filename sanitization call in `/convert` and consolidated B1–B12 feature flags in `/formats` |
 | B12 | Done (`da61351`) | Thread-safe font registration with `threading.Lock` and candidate-keyed positive/negative caching (`_FONT_CACHE`, `reset_font_cache()`) in `backend/converters/text.py` + concurrency unit tests |
 | C1–C17 | Missing | Not present in baseline |
 

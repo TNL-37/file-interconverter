@@ -17,7 +17,7 @@ from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from config import settings
-from converters.pdf import strip_pdf_metadata
+from converters.pdf import rotate_pdf_pages, strip_pdf_metadata
 from converters import (
     ConversionTimeoutError,
     ServiceBusyError,
@@ -30,6 +30,7 @@ from converters import (
     validate_image_quality,
     validate_max_dim,
     validate_ocr_lang,
+    validate_pdf_rotation,
     validate_page_range_syntax,
 )
 from errors import error_response, resolve_error
@@ -446,6 +447,7 @@ def convert() -> Response | tuple[Response, int]:
         ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
         max_dim = validate_max_dim(request.form.get("max_dim"))
         strip_metadata = _parse_bool_flag(request.form.get("strip_metadata"))
+        rotate = validate_pdf_rotation(request.form.get("rotate"))
         custom_output = request.form.get("output_name")
         _set_log_ctx(mode=mode, quality=quality, ocr_lang=ocr_lang)
         page_range = validate_page_range_syntax(request.form.get("page_range"))
@@ -471,9 +473,10 @@ def convert() -> Response | tuple[Response, int]:
             ocr_lang=ocr_lang,
             max_dim=max_dim,
         )
+        if target == "pdf" and rotate is not None:
+            data = rotate_pdf_pages(data, rotate)
         if target == "pdf" and strip_metadata:
             data = strip_pdf_metadata(data)
-        download_name = apply_custom_output_name(download_name, custom_output)
         download_name = apply_custom_output_name(download_name, custom_output)
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
@@ -515,6 +518,7 @@ def convert_batch() -> Response | tuple[Response, int]:
         ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
         max_dim = validate_max_dim(request.form.get("max_dim"))
         strip_metadata = _parse_bool_flag(request.form.get("strip_metadata"))
+        rotate = validate_pdf_rotation(request.form.get("rotate"))
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
@@ -590,6 +594,8 @@ def convert_batch() -> Response | tuple[Response, int]:
                     ocr_lang=ocr_lang,
                     max_dim=max_dim,
                 )
+                if target == "pdf" and rotate is not None:
+                    data = rotate_pdf_pages(data, rotate)
                 if target == "pdf" and strip_metadata:
                     data = strip_pdf_metadata(data)
                 safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
@@ -705,6 +711,7 @@ def merge() -> Response | tuple[Response, int]:
         ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
         max_dim = validate_max_dim(request.form.get("max_dim"))
         strip_metadata = _parse_bool_flag(request.form.get("strip_metadata"))
+        rotate = validate_pdf_rotation(request.form.get("rotate"))
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
@@ -753,6 +760,8 @@ def merge() -> Response | tuple[Response, int]:
                 ocr_lang=ocr_lang,
                 max_dim=max_dim,
             )
+        if target == "pdf" and rotate is not None:
+            data = rotate_pdf_pages(data, rotate)
         if target == "pdf" and strip_metadata:
             data = strip_pdf_metadata(data)
         download_name = apply_custom_output_name(download_name, custom_output)

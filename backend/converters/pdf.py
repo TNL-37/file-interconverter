@@ -88,3 +88,15 @@ def strip_pdf_metadata(pdf_bytes: bytes) -> bytes:
     out = BytesIO()
     writer.write(out)
     return out.getvalue()
+
+
+def rotate_pdf_pages(pdf_bytes: bytes, degrees: int) -> bytes:
+    """Rotate all pages in pdf_bytes clockwise by degrees (90, 180, or 270)."""
+    reader = PdfReader(BytesIO(pdf_bytes))
+    writer = PdfWriter()
+    for page in reader.pages:
+        page.rotate(degrees)
+        writer.add_page(page)
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()

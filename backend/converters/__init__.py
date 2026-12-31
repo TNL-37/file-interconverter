@@ -19,6 +19,7 @@ from converters.options import (
     image_max_dim,
     validate_max_dim,
     validate_ocr_lang,
+    validate_pdf_rotation,
     validate_page_range_syntax,
 )
 from converters.registry import (
@@ -53,5 +54,6 @@ __all__ = [
     "image_max_dim",
     "validate_max_dim",
     "validate_ocr_lang",
+    "validate_pdf_rotation",
     "validate_page_range_syntax",
 ]

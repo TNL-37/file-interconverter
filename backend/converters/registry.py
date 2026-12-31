@@ -471,5 +471,6 @@ def get_formats_payload() -> dict[str, Any]:
             "output_name": True,
             "strip_metadata": True,
             "image_resize": True,
+            "pdf_rotate": True,
         },
     }

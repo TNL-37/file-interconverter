@@ -351,3 +351,25 @@ def get_image_max_dim_payload() -> dict[str, int]:
         "min": MIN_IMAGE_MAX_DIM,
         "max": MAX_IMAGE_MAX_DIM,
     }
+
+
+ALLOWED_PDF_ROTATIONS: frozenset[int] = frozenset({90, 180, 270})
+
+
+def validate_pdf_rotation(raw: str | None) -> int | None:
+    """Validate an optional clockwise PDF rotation angle (90, 180, or 270)."""
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    if not re.fullmatch(r"\d+", cleaned):
+        raise ValidationError(
+            "rotate must be one of 90, 180, or 270 degrees.",
+            code="VALIDATION_ERROR",
+        )
+    value = int(cleaned)
+    if value not in ALLOWED_PDF_ROTATIONS:
+        raise ValidationError(
+            "rotate must be one of 90, 180, or 270 degrees.",
+            code="VALIDATION_ERROR",
+        )
+    return value
