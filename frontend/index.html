@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>File Interconverter</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -12,12 +13,42 @@
     <header class="topbar">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M16 3h5v5" />
-            <path d="M4 20 21 3" />
-            <path d="M21 16v5h-5" />
-            <path d="M15 15l6 6" />
-            <path d="M4 4l5 5" />
+          <svg viewBox="0 0 64 64" width="42" height="42" fill="none">
+            <defs>
+              <clipPath id="fi-nav-clip">
+                <rect x="1" y="1" width="62" height="62" rx="15" />
+              </clipPath>
+              <linearGradient id="fi-nav-grad" x1="10" y1="10" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#22d3ee" />
+                <stop offset="50%" stop-color="#6366f1" />
+                <stop offset="100%" stop-color="#a855f7" />
+              </linearGradient>
+              <radialGradient id="fi-nav-cyan" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(17 17) scale(28)">
+                <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.22" />
+                <stop offset="100%" stop-color="#22d3ee" stop-opacity="0" />
+              </radialGradient>
+              <radialGradient id="fi-nav-violet" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(47 47) scale(30)">
+                <stop offset="0%" stop-color="#a855f7" stop-opacity="0.24" />
+                <stop offset="100%" stop-color="#a855f7" stop-opacity="0" />
+              </radialGradient>
+            </defs>
+            <g clip-path="url(#fi-nav-clip)">
+              <rect x="1" y="1" width="62" height="62" rx="15" fill="#0b1020" />
+              <rect x="1" y="1" width="62" height="62" fill="url(#fi-nav-cyan)" />
+              <rect x="1" y="1" width="62" height="62" fill="url(#fi-nav-violet)" />
+              <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" stroke="#1e293b" stroke-width="1" />
+            </g>
+            <rect x="1" y="1" width="62" height="62" rx="15" stroke="#25304f" stroke-width="1.5" />
+            <g stroke="url(#fi-nav-grad)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M 31.5 19.8 L 31.5 16.5 L 24 9 L 13.5 9 A 4 4 0 0 0 9.5 13 L 9.5 39 A 4 4 0 0 0 13.5 43 L 26.5 43" />
+              <path d="M 24 9 L 24 14 A 2.5 2.5 0 0 0 26.5 16.5 L 31.5 16.5" />
+              <path d="M 37.5 21 L 47 21 L 54.5 28.5 L 54.5 51 A 4 4 0 0 1 50.5 55 L 36.5 55 A 4 4 0 0 1 32.5 51 L 32.5 44.2" />
+              <path d="M 47 21 L 47 26 A 2.5 2.5 0 0 0 49.5 28.5 L 54.5 28.5" />
+              <path d="M 24.6 32 A 7.4 7.4 0 0 1 37.23 26.77" />
+              <path d="M 37.23 23.4 L 37.23 26.77 L 33.86 26.77" />
+              <path d="M 39.4 32 A 7.4 7.4 0 0 1 26.77 37.23" />
+              <path d="M 26.77 40.6 L 26.77 37.23 L 30.14 37.23" />
+            </g>
           </svg>
         </div>
         <div class="brand-text">
