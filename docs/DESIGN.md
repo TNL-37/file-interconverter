@@ -93,13 +93,14 @@
 | C4 | Done (`6d087c5`) | Added `max_dim`, `strip_metadata`, and `rotate` telemetry across `/convert`, `/convert-batch`, `/merge` + `test_telemetry_c4.py` |
 | C5 | Done | Bundled `redis==7.4.1` (compatible with `limits==5.8.0` `<8.0.0`), added optional `profiles: ["redis"]` service to `docker-compose.yml` |
 | C6 | Done (`460569b`) | Pinned `backend/Dockerfile` to `python:3.11-slim-bookworm@sha256:239247b4474bd06f64928957080b8b3f0e6b889288c1d1c9cbe77ad489628254` |
-| C7 | Planned | Dependency hygiene (`pypdfium2==4.30.1` yanked; `pillow==13.0.0` `CVE-2026-137940` re-check) |
+| C7 | Done | Replaced yanked `pypdfium2==4.30.1` (`crbug.com/387277993`) with non-yanked `pypdfium2==4.30.0` (deferred `5.16.1` major bump for dedicated container check); confirmed `pillow==13.0.0` remains latest release |
 | C8 | Done (`4ecdf4f`) | Added exempt `GET /ready` probe checking enabled engines (`soffice`, `tesseract`, `pdf2docx`) without leaking paths/versions |
 | C9 | Done | Synced `docs/DESIGN.md` Sections 1, 3, and 4 with current architecture, 36-route matrix, and A1–C17 status |
 | C10 | Done | Synced `README.md` and `CONTRIBUTING.md` with `/ready`, B1–B10 params, `.env.example`, `docker-compose.yml`, `render.yaml`, and Redis profile |
 | C11 | Planned | Confirm license choice (`AGPL-3.0` vs replacing `pdf2docx`/`PyMuPDF`) and add `LICENSE` |
-| C12 | In Progress | `office.py` at 99% (`4ecdf4f`), `validators.py` at 97% (`460569b`); `text.py` (88%) remaining |
-| C13–C15 | Planned | Frontend accessibility/limit-sync audit, pre-flight UX validation, security hardening & XMP metadata check |
+| C12 | Done | Expanded edge-branch tests for `office.py` (99%, `4ecdf4f`), `validators.py` (97%, `460569b`), and `text.py` (`test_text_coverage.py`) |
+| C13–C14 | Planned | Frontend accessibility/limit-sync audit and pre-flight UX validation |
+| C15 | Done | Added `test_security_c15.py` verifying XMP + Info PDF metadata stripping and `X-Request-ID` / sanitized envelopes on `429`, `500`, `503`, and `504` |
 | C16 | Done (`09252e2`) | Added `docker compose config -q` to `ci.yml` and expanded `test_integration_live.py` with `/ready` and B3–B10 container checks |
 | C17 | Planned | Release cleanup, README screenshots, and v1.0.0 checklist |
 
