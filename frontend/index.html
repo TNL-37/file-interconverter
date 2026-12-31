@@ -466,7 +466,7 @@
                       autocomplete="off"
                       spellcheck="false"
                       maxlength="1024"
-                      placeholder="Optional ? for locked PDFs"
+                      placeholder="Optional — for locked PDFs"
                       aria-label="Optional PDF password for encrypted files"
                     />
                     <button
@@ -479,6 +479,20 @@
                       Show
                     </button>
                   </div>
+                </div>
+
+                <div id="pageRangeRow" class="page-range-row hidden">
+                  <label class="dock-label" for="pageRangeInput">Page Range:</label>
+                  <input
+                    id="pageRangeInput"
+                    class="page-range-input"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="128"
+                    placeholder="All pages (e.g. 1-3, 5)"
+                    aria-label="Optional PDF page range"
+                  />
                 </div>
 
                 <label class="merge-option">

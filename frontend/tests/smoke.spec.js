@@ -386,3 +386,39 @@ test("password-protected PDF flow prompts, toggles visibility, retries with pass
   expect(secondBody).toContain("my-pdf-pass");
   await expect(page.locator("#pdfPasswordInput")).toHaveValue("");
 });
+
+test("PDF page range selector shows only for single PDF and sends page_range", async ({ page }) => {
+  await mockBaseEndpoints(page);
+  let capturedBody = "";
+  await page.route("**/convert", async (route) => {
+    capturedBody = (route.request().postDataBuffer() || Buffer.alloc(0)).toString("latin1");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/pdf",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition": 'attachment; filename="sliced.pdf"',
+      },
+      body: Buffer.from("%PDF-1.4\n%%EOF"),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+  await expect(page.locator("#pageRangeRow")).toBeHidden();
+
+  await page.setInputFiles("#fileInput", {
+    name: "book.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await expect(page.locator("#pageRangeRow")).toBeVisible();
+  await page.locator("#pageRangeInput").fill("1-3, 5");
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("Downloaded sliced.pdf");
+  expect(capturedBody).toContain('name="page_range"');
+  expect(capturedBody).toContain("1-3, 5");
+
+  await page.locator('.nav-tab[data-nav="batch"]').click();
+  await expect(page.locator("#pageRangeRow")).toBeHidden();
+});

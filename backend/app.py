@@ -24,7 +24,9 @@ from converters import (
     convert_file,
     get_formats_payload,
     merge_files,
+    select_pdf_pages,
     validate_conversion_mode,
+    validate_page_range_syntax,
 )
 from errors import error_response, resolve_error
 from observability import (
@@ -412,11 +414,19 @@ def convert() -> Response | tuple[Response, int]:
     try:
         mode = validate_conversion_mode(request.form.get("mode"))
         _set_log_ctx(mode=mode)
+        page_range = validate_page_range_syntax(request.form.get("page_range"))
         pdf_password = request.form.get("password") or None
         file_bytes, source, base_name = _parse_and_validate_upload(
             request.files["file"], record_size=True, password=pdf_password
         )
         _set_log_ctx(source_format=source)
+        if page_range is not None:
+            if source != "pdf":
+                raise ValidationError(
+                    "Page range selection is only supported for PDF files.",
+                    code="VALIDATION_ERROR",
+                )
+            file_bytes = select_pdf_pages(file_bytes, page_range)
         data, download_name, mimetype = convert_file(
             file_bytes, source, target, base_name, mode=mode
         )
@@ -459,6 +469,12 @@ def convert_batch() -> Response | tuple[Response, int]:
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
+    if (request.form.get("page_range") or "").strip():
+        _record_error_code("VALIDATION_ERROR")
+        return error_response(
+            "VALIDATION_ERROR",
+            "Page range selection is only supported for single PDF conversions.",
+        )
     _set_log_ctx(target_format=target, file_count=len(files), mode=mode)
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)
@@ -624,6 +640,12 @@ def merge() -> Response | tuple[Response, int]:
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
+    if (request.form.get("page_range") or "").strip():
+        _record_error_code("VALIDATION_ERROR")
+        return error_response(
+            "VALIDATION_ERROR",
+            "Page range selection is only supported for single PDF conversions.",
+        )
     _set_log_ctx(target_format=target, file_count=len(files), mode=mode)
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)

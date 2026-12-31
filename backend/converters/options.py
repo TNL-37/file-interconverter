@@ -5,9 +5,17 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from io import BytesIO
+import re
 from typing import Any
 
+from pypdf import PdfReader, PdfWriter
+
 from validators import ValidationError
+
+MAX_PAGE_RANGE_LENGTH = 128
+MAX_PAGE_RANGE_TOKENS = 50
+_PAGE_RANGE_TOKEN_RE = re.compile(r"^(\d+)(?:\s*-\s*(\d+))?$")
 
 SUPPORTED_MODES: tuple[str, ...] = ("standard", "ocr", "high_quality", "fast")
 
@@ -95,3 +103,83 @@ def effective_render_scale(base_scale: float, mode: str | None = None) -> float:
 def get_modes_payload() -> list[dict[str, Any]]:
     """Return serializable mode descriptors for GET /formats."""
     return [dict(item) for item in MODE_CATALOG]
+
+
+def validate_page_range_syntax(raw: str | None) -> str | None:
+    """Validate optional 1-based page range syntax (e.g. '1-3, 5')."""
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    if len(cleaned) > MAX_PAGE_RANGE_LENGTH:
+        raise ValidationError(
+            f"Page range exceeds maximum length ({MAX_PAGE_RANGE_LENGTH} chars).",
+            code="VALIDATION_ERROR",
+        )
+    tokens = [tok.strip() for tok in cleaned.split(",")]
+    if len(tokens) > MAX_PAGE_RANGE_TOKENS:
+        raise ValidationError(
+            f"Page range exceeds maximum segments ({MAX_PAGE_RANGE_TOKENS}).",
+            code="VALIDATION_ERROR",
+        )
+    for token in tokens:
+        match = _PAGE_RANGE_TOKEN_RE.match(token)
+        if not match:
+            raise ValidationError(
+                "Invalid page range format. Use e.g. '1-3, 5'.",
+                code="VALIDATION_ERROR",
+            )
+        start = int(match.group(1))
+        end = int(match.group(2)) if match.group(2) is not None else start
+        if start < 1 or end < 1:
+            raise ValidationError(
+                "Page numbers must be 1 or greater.",
+                code="VALIDATION_ERROR",
+            )
+        if start > end:
+            raise ValidationError(
+                "Page range start must not exceed end.",
+                code="VALIDATION_ERROR",
+            )
+    return cleaned
+
+
+def parse_page_range(raw: str | None, total_pages: int) -> list[int] | None:
+    """Parse a 1-based page range into deduplicated 0-based page indices."""
+    cleaned = validate_page_range_syntax(raw)
+    if cleaned is None:
+        return None
+    indices: list[int] = []
+    seen: set[int] = set()
+    for token in (tok.strip() for tok in cleaned.split(",")):
+        match = _PAGE_RANGE_TOKEN_RE.match(token)
+        assert match is not None
+        start = int(match.group(1))
+        end = int(match.group(2)) if match.group(2) is not None else start
+        if end > total_pages:
+            raise ValidationError(
+                f"Page range exceeds PDF page count ({total_pages}).",
+                code="VALIDATION_ERROR",
+            )
+        for page_num in range(start, end + 1):
+            idx = page_num - 1
+            if idx not in seen:
+                seen.add(idx)
+                indices.append(idx)
+    return indices
+
+
+def select_pdf_pages(pdf_bytes: bytes, page_range: str | None) -> bytes:
+    """Return a PDF containing only the requested 1-based pages (or original bytes)."""
+    cleaned = validate_page_range_syntax(page_range)
+    if cleaned is None:
+        return pdf_bytes
+    reader = PdfReader(BytesIO(pdf_bytes))
+    indices = parse_page_range(cleaned, len(reader.pages))
+    if not indices:
+        return pdf_bytes
+    writer = PdfWriter()
+    for idx in indices:
+        writer.add_page(reader.pages[idx])
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()

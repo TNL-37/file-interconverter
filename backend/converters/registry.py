@@ -432,5 +432,5 @@ def get_formats_payload() -> dict[str, Any]:
         "modes": get_modes_payload(),
         "merge_warnings": dict(MERGE_WARNINGS),
         "limits": settings.public_limits(),
-        "features": settings.feature_flags(),
+        "features": {**settings.feature_flags(), "page_range": True},
     }

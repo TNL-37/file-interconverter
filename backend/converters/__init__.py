@@ -10,7 +10,10 @@ from converters.office import (
 from converters.options import (
     SUPPORTED_MODES,
     conversion_mode,
+    parse_page_range,
+    select_pdf_pages,
     validate_conversion_mode,
+    validate_page_range_syntax,
 )
 from converters.registry import (
     CONVERTER_REGISTRY,
@@ -35,5 +38,8 @@ __all__ = [
     "convert_file",
     "get_formats_payload",
     "merge_files",
+    "parse_page_range",
+    "select_pdf_pages",
     "validate_conversion_mode",
+    "validate_page_range_syntax",
 ]

@@ -1061,6 +1061,34 @@ input:focus-visible {
   font-size: 0.76rem;
 }
 
+.page-range-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.page-range-input {
+  padding: 0.34rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.8rem;
+  min-width: 210px;
+}
+
+.page-range-input:hover,
+.page-range-input:focus-visible {
+  border-color: var(--cyan);
+  outline: none;
+}
+
+.page-range-input.input-error {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px var(--danger-bg);
+}
+
 .merge-option {
   display: inline-flex;
   align-items: center;

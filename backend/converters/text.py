@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import BytesIO
 import os
+import threading
 from typing import Any
 
 from docx import Document
@@ -43,6 +44,14 @@ _DEVANAGARI_CANDIDATES: tuple[tuple[str, int | None], ...] = (
     ("C:/Windows/Fonts/mangal.ttf", None),
 )
 _MAX_PPTX_GROUP_DEPTH = 10
+_FONT_LOCK = threading.Lock()
+_FONT_CACHE: dict[tuple[str, tuple[object, ...]], str | None] = {}
+
+
+def reset_font_cache() -> None:
+    """Clear cached font-resolution results (intended for tests)."""
+    with _FONT_LOCK:
+        _FONT_CACHE.clear()
 
 
 def _localname(tag: object) -> str:
@@ -67,35 +76,55 @@ def contains_devanagari(text: str) -> bool:
 
 def register_unicode_font() -> str:
     """Register DejaVuSans/LiberationSans (or Arial on Windows); else Helvetica."""
-    if _UNICODE_FONT_NAME in pdfmetrics.getRegisteredFontNames():
-        return _UNICODE_FONT_NAME
-    for path in _UNICODE_CANDIDATES:
-        if os.path.exists(path):
-            try:
-                pdfmetrics.registerFont(TTFont(_UNICODE_FONT_NAME, path))
-                return _UNICODE_FONT_NAME
-            except Exception:
-                continue
-    return "Helvetica"
+    key = ("unicode", tuple(_UNICODE_CANDIDATES))
+    with _FONT_LOCK:
+        if key in _FONT_CACHE:
+            cached = _FONT_CACHE[key]
+            if cached == "Helvetica" or cached in pdfmetrics.getRegisteredFontNames():
+                return str(cached)
+        if _UNICODE_FONT_NAME in pdfmetrics.getRegisteredFontNames():
+            _FONT_CACHE[key] = _UNICODE_FONT_NAME
+            return _UNICODE_FONT_NAME
+        for path in _UNICODE_CANDIDATES:
+            if os.path.exists(path):
+                try:
+                    pdfmetrics.registerFont(TTFont(_UNICODE_FONT_NAME, path))
+                    _FONT_CACHE[key] = _UNICODE_FONT_NAME
+                    return _UNICODE_FONT_NAME
+                except Exception:
+                    continue
+        _FONT_CACHE[key] = "Helvetica"
+        return "Helvetica"
 
 
 def register_devanagari_font() -> str | None:
     """Register a Devanagari-capable TTF/TTC font when available on disk."""
-    if _DEVANAGARI_FONT_NAME in pdfmetrics.getRegisteredFontNames():
-        return _DEVANAGARI_FONT_NAME
-    for path, subfont_index in _DEVANAGARI_CANDIDATES:
-        if not os.path.exists(path):
-            continue
-        try:
-            if subfont_index is not None:
-                font = TTFont(_DEVANAGARI_FONT_NAME, path, subfontIndex=subfont_index)
-            else:
-                font = TTFont(_DEVANAGARI_FONT_NAME, path)
-            pdfmetrics.registerFont(font)
+    key = ("devanagari", tuple(_DEVANAGARI_CANDIDATES))
+    with _FONT_LOCK:
+        if key in _FONT_CACHE:
+            cached = _FONT_CACHE[key]
+            if cached is None or cached in pdfmetrics.getRegisteredFontNames():
+                return cached
+        if _DEVANAGARI_FONT_NAME in pdfmetrics.getRegisteredFontNames():
+            _FONT_CACHE[key] = _DEVANAGARI_FONT_NAME
             return _DEVANAGARI_FONT_NAME
-        except Exception:
-            continue
-    return None
+        for path, subfont_index in _DEVANAGARI_CANDIDATES:
+            if not os.path.exists(path):
+                continue
+            try:
+                if subfont_index is not None:
+                    font = TTFont(
+                        _DEVANAGARI_FONT_NAME, path, subfontIndex=subfont_index
+                    )
+                else:
+                    font = TTFont(_DEVANAGARI_FONT_NAME, path)
+                pdfmetrics.registerFont(font)
+                _FONT_CACHE[key] = _DEVANAGARI_FONT_NAME
+                return _DEVANAGARI_FONT_NAME
+            except Exception:
+                continue
+        _FONT_CACHE[key] = None
+        return None
 
 
 def split_font_runs(
