@@ -1,5 +1,9 @@
 from io import BytesIO
+import os
 import shutil
+import urllib.error
+import urllib.request
+import uuid
 
 from docx import Document
 from PIL import Image, ImageDraw
@@ -26,9 +30,23 @@ TESSERACT_PAIRS = {
     ("png", "txt"),
     ("jpeg", "txt"),
 }
+INTEGRATION_PAIRS = LIBREOFFICE_PAIRS | TESSERACT_PAIRS
 
 HAS_SOFFICE = shutil.which("soffice") is not None
 HAS_TESSERACT = shutil.which("tesseract") is not None
+LIVE_API_URL = os.environ.get("API_BASE_URL", "").strip().rstrip("/")
+REQUIRE_INTEGRATION = os.environ.get("REQUIRE_INTEGRATION", "").strip() == "1"
+
+PAIR_PARAMS = [
+    pytest.param(
+        src,
+        dst,
+        marks=pytest.mark.integration
+        if (src, dst) in INTEGRATION_PAIRS
+        else pytest.mark.unit,
+    )
+    for src, dst in ALL_PAIRS
+]
 
 
 @pytest.fixture()
@@ -37,6 +55,42 @@ def client():
     app_module.limiter.reset()
     with app_module.app.test_client() as test_client:
         yield test_client
+
+
+def _post_live_convert(
+    base_url: str,
+    file_bytes: bytes,
+    filename: str,
+    target_format: str,
+) -> tuple[int, bytes]:
+    boundary = f"----fi-{uuid.uuid4().hex}"
+    parts = [
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="target_format"\r\n\r\n'
+            f"{target_format}\r\n"
+        ).encode("utf-8"),
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            f"Content-Type: application/octet-stream\r\n\r\n"
+        ).encode("utf-8")
+        + file_bytes
+        + b"\r\n",
+        f"--{boundary}--\r\n".encode("utf-8"),
+    ]
+    body = b"".join(parts)
+    req = urllib.request.Request(
+        f"{base_url}/convert",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as err:
+        return err.code, err.read()
 
 
 def _make_image_bytes(fmt: str, text: str = "HELLO") -> bytes:
@@ -115,26 +169,32 @@ def test_dispatch_table_covers_all_36_pairs():
     assert set(DISPATCH_TABLE.keys()) == set(ALL_PAIRS)
 
 
-@pytest.mark.parametrize("source,target", ALL_PAIRS)
+@pytest.mark.parametrize("source,target", PAIR_PARAMS)
 def test_regression_matrix_pair(client, source, target):
-    if (source, target) in LIBREOFFICE_PAIRS and not HAS_SOFFICE:
-        pytest.skip("LibreOffice (soffice) is not installed locally")
-    if (source, target) in TESSERACT_PAIRS and not HAS_TESSERACT:
-        pytest.skip("Tesseract OCR is not installed locally")
+    if not LIVE_API_URL and not REQUIRE_INTEGRATION:
+        if (source, target) in LIBREOFFICE_PAIRS and not HAS_SOFFICE:
+            pytest.skip("LibreOffice (soffice) is not installed locally")
+        if (source, target) in TESSERACT_PAIRS and not HAS_TESSERACT:
+            pytest.skip("Tesseract OCR is not installed locally")
 
     payload = _make_fixture(source)
-    resp = client.post(
-        "/convert",
-        data={
-            "file": (BytesIO(payload), f"sample.{source}"),
-            "target_format": target,
-        },
-        content_type="multipart/form-data",
-    )
-    assert resp.status_code == 200, (
-        f"{source}->{target} returned {resp.status_code}: {resp.data!r}"
-    )
-    data = resp.data
+    if LIVE_API_URL:
+        status_code, data = _post_live_convert(
+            LIVE_API_URL, payload, f"sample.{source}", target
+        )
+    else:
+        resp = client.post(
+            "/convert",
+            data={
+                "file": (BytesIO(payload), f"sample.{source}"),
+                "target_format": target,
+            },
+            content_type="multipart/form-data",
+        )
+        status_code = resp.status_code
+        data = resp.data
+
+    assert status_code == 200, f"{source}->{target} returned {status_code}: {data!r}"
     assert data
 
     if target == "png":
@@ -149,7 +209,7 @@ def test_regression_matrix_pair(client, source, target):
         assert data.startswith(b"%PDF-")
         reader = PdfReader(BytesIO(data))
         assert len(reader.pages) >= 1
-        if source in ("txt", "pdf"):
+        if source in ("txt", "pdf", "docx", "pptx"):
             pdf_text = "\n".join(page.extract_text() or "" for page in reader.pages)
             assert "Hello" in pdf_text
     elif target == "docx":
