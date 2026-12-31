@@ -92,6 +92,8 @@ const stripMetadataRow = document.getElementById("stripMetadataRow");
 const stripMetadataInput = document.getElementById("stripMetadataInput");
 const maxDimRow = document.getElementById("maxDimRow");
 const maxDimInput = document.getElementById("maxDimInput");
+const rotateRow = document.getElementById("rotateRow");
+const rotateSelect = document.getElementById("rotateSelect");
 const mergeToggle = document.getElementById("mergeToggle");
 const retryBtn = document.getElementById("retryBtn");
 const convertBtn = document.getElementById("convertBtn");
@@ -225,6 +227,10 @@ function syncB8B9Rows() {
   stripMetadataRow.classList.toggle("hidden", !showStrip);
   if (!showStrip) {
     stripMetadataInput.checked = false;
+  }
+  rotateRow.classList.toggle("hidden", !showStrip);
+  if (!showStrip) {
+    rotateSelect.value = "";
   }
   const showMaxDim = targetFormat === "png" || targetFormat === "jpeg";
   maxDimRow.classList.toggle("hidden", !showMaxDim);
@@ -709,6 +715,9 @@ async function runConversion() {
   }
   if (targetFormat === "pdf" && stripMetadataInput.checked) {
     formData.append("strip_metadata", "true");
+  }
+  if (targetFormat === "pdf" && rotateSelect.value) {
+    formData.append("rotate", rotateSelect.value);
   }
   if ((targetFormat === "png" || targetFormat === "jpeg") && maxDimInput.value.trim()) {
     formData.append("max_dim", maxDimInput.value.trim());

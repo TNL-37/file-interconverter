@@ -570,6 +570,8 @@ test("strip PDF metadata and image max dimension controls send form fields", asy
   await expect(page.locator("#stripMetadataRow")).toBeVisible();
   await expect(page.locator("#maxDimRow")).toBeHidden();
   await page.locator("#stripMetadataInput").check();
+  await expect(page.locator("#rotateRow")).toBeVisible();
+  await page.locator("#rotateSelect").selectOption("90");
   await page.setInputFiles("#fileInput", {
     name: "doc.pdf",
     mimeType: "application/pdf",
@@ -578,6 +580,8 @@ test("strip PDF metadata and image max dimension controls send form fields", asy
   await page.locator("#convertBtn").click();
   await expect(page.locator("#status")).toContainText("Downloaded clean.pdf");
   expect(bodies[0]).toContain('name="strip_metadata"');
+  expect(bodies[0]).toContain('name="rotate"');
+  expect(bodies[0]).toContain("90");
   expect(bodies[0]).toContain("true");
 
   await page.locator('#targetFormatPills .pill-btn[data-target="jpeg"]').click();

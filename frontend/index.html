@@ -538,6 +538,20 @@
                   </label>
                 </div>
 
+                <div id="rotateRow" class="ocr-lang-row hidden">
+                  <label class="dock-label" for="rotateSelect">Rotate PDF:</label>
+                  <select
+                    id="rotateSelect"
+                    class="mode-select"
+                    aria-label="Rotate PDF pages clockwise"
+                  >
+                    <option value="">None (0°)</option>
+                    <option value="90">90° clockwise</option>
+                    <option value="180">180°</option>
+                    <option value="270">270° clockwise</option>
+                  </select>
+                </div>
+
                 <div id="maxDimRow" class="max-dim-row hidden">
                   <label class="dock-label" for="maxDimInput">Max Dimension (px):</label>
                   <input
