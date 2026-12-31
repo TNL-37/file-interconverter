@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from io import BytesIO
+import importlib.util
 import json
 import logging
 import re
+import shutil
 import time
 from typing import Any
 import zipfile
@@ -428,11 +430,33 @@ def handle_unexpected_exception(err: Exception) -> tuple[Response, int]:
     return error_response("INTERNAL_ERROR")
 
 
+def _check_readiness() -> dict[str, Any]:
+    """Check enabled conversion engines without exposing system paths or versions."""
+    checks: dict[str, bool] = {}
+    if settings.feature_libreoffice:
+        checks["libreoffice"] = shutil.which("soffice") is not None
+    if settings.feature_ocr:
+        checks["ocr"] = shutil.which("tesseract") is not None
+    if settings.feature_pdf2docx:
+        checks["pdf2docx"] = importlib.util.find_spec("pdf2docx") is not None
+    is_ready = all(checks.values())
+    return {"status": "ready" if is_ready else "degraded", "checks": checks}
+
+
 @app.route("/health", methods=["GET"])
 @limiter.exempt
 def health() -> Response:
     """Return service liveness status."""
     return jsonify({"status": "ok"})
+
+
+@app.route("/ready", methods=["GET"])
+@limiter.exempt
+def ready() -> tuple[Response, int]:
+    """Return readiness status based on enabled conversion engine availability."""
+    payload = _check_readiness()
+    status_code = 200 if payload["status"] == "ready" else 503
+    return jsonify(payload), status_code
 
 
 @app.route("/formats", methods=["GET"])

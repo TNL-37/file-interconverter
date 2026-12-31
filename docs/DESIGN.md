@@ -86,7 +86,9 @@
 | C2 | Done | Added `backend/tests/test_contracts.py` verifying log-key parity, sensitive-key exclusion, `ERROR_CATALOG` docs parity, and `.env.example` coverage |
 | C3 | Done | Added `backend/.env.example`, `docker-compose.yml`, and `render.yaml` matching current `config.py` and `gunicorn.conf.py` runtime settings |
 | C4 | Done | Added `max_dim`, `strip_metadata`, and `rotate` to `_ALLOWED_CTX_KEYS` (`app.py`) and `_EVENT_KEYS` (`observability.py`) across `/convert`, `/convert-batch`, and `/merge`; confirmed image→PDF honors `max_dim` via `_save_image` with unit/API tests (`test_telemetry_c4.py`) |
-| C5–C17 | Planned | Redis rate-limit option, Dockerfile digest pin, dep hygiene, `/ready`, docs sync, license (A13), coverage/FE/CI/release polish |
+| C5–C7 | Planned | Redis rate-limit option, Dockerfile digest pin, dep hygiene |
+| C8 | Done | Added exempt `GET /ready` probe checking enabled engines (`soffice`, `tesseract`, `pdf2docx`) without leaking paths/versions (`200 ready` / `503 degraded`) + unit tests (`test_readiness.py`) |
+| C9–C17 | Planned | Docs sync, license (A13), coverage (`office.py` started in C12), FE audit/UX, security/CI/release polish |
 
 ## 5. Known Constraints & Open Questions
 
