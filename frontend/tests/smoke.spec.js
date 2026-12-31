@@ -73,15 +73,28 @@ async function mockBaseEndpoints(page, { healthAttemptsBeforeOk = 1 } = {}) {
             engine: "reportlab",
             lossy: false,
             warning: null,
+            modes: ["standard"],
           },
           {
             source: "pdf",
             target: "pptx",
             engine: "pypdfium2 + python-pptx",
             lossy: true,
-            warning: "PDF → PPTX renders image slides.",
+            warning: "Server notice: PDF slides are rasterized.",
+            modes: ["standard", "fast", "high_quality"],
           },
         ],
+        modes: [
+          { id: "standard", label: "Standard", description: "Balanced default." },
+          { id: "ocr", label: "Force OCR", description: "Force Tesseract OCR." },
+          { id: "high_quality", label: "High Quality", description: "Higher DPI output." },
+          { id: "fast", label: "Fast", description: "Faster lower DPI." },
+        ],
+        merge_warnings: {
+          txt: "Server merge notice for TXT output.",
+          docx: "Server merge notice for DOCX output.",
+          pptx: "Server merge notice for PPTX output.",
+        },
         limits: {
           max_file_size_mb: 15,
           max_batch_files: 5,
@@ -253,4 +266,53 @@ test("error envelope reveals Retry button and batch parses manifest.json", async
   await expect(page.locator("#manifestPanel")).toBeVisible({ timeout: 10000 });
   await expect(page.locator("#manifestSummary")).toContainText("1 succeeded · 1 failed");
   await expect(page.locator("#manifestItems li")).toHaveCount(2);
+});
+
+test("conversion mode selector and fidelity notices come from /formats", async ({ page }) => {
+  await mockBaseEndpoints(page);
+  let capturedBody = "";
+  await page.route("**/convert", async (route) => {
+    capturedBody = (route.request().postDataBuffer() || Buffer.alloc(0)).toString("latin1");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition": 'attachment; filename="slides.pptx"',
+      },
+      body: Buffer.from("PK\x03\x04fake"),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+  await expect(page.locator("#conversionModeSelect option")).toHaveCount(4);
+
+  await page.locator('#targetFormatPills .pill-btn[data-target="pptx"]').click();
+  await page.setInputFiles("#fileInput", {
+    name: "deck.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+
+  await expect(page.locator("#lossyWarning")).toContainText(
+    "Server notice: PDF slides are rasterized."
+  );
+  await expect(page.locator("#lossyWarning")).toContainText("pypdfium2 + python-pptx");
+  await expect(page.locator('#conversionModeSelect option[value="ocr"]')).toBeDisabled();
+  await expect(page.locator('#conversionModeSelect option[value="high_quality"]')).toBeEnabled();
+
+  await page.locator("#conversionModeSelect").selectOption("high_quality");
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("Downloaded slides.pptx");
+  expect(capturedBody).toContain('name="mode"');
+  expect(capturedBody).toContain("high_quality");
+
+  await page.locator('.nav-tab[data-nav="merge"]').click();
+  await page.locator('#targetFormatPills .pill-btn[data-target="txt"]').click();
+  await page.setInputFiles("#fileInput", [
+    { name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("one") },
+    { name: "b.txt", mimeType: "text/plain", buffer: Buffer.from("two") },
+  ]);
+  await expect(page.locator("#lossyWarning")).toContainText("Server merge notice for TXT output.");
 });

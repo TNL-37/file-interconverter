@@ -20,6 +20,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from converters.image import load_oriented_image
+from converters.options import get_conversion_mode
 from converters.pdf import render_pdf_pages
 from validators import ValidationError
 
@@ -530,6 +531,10 @@ def extract_text(file_bytes: bytes, ext: str) -> str:
         img = load_oriented_image(file_bytes)
         return pytesseract.image_to_string(img)
     if ext == "pdf":
+        force_ocr = get_conversion_mode() == "ocr"
+        if force_ocr:
+            images = render_pdf_pages(file_bytes, scale=2.0)
+            return "\n\n".join(pytesseract.image_to_string(img) for img in images)
         reader = PdfReader(stream)
         text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
         if not text:

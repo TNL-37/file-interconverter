@@ -64,6 +64,31 @@ export function triggerBlobDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function renderModeOptions(selectEl, hintEl, modeCatalog, allowedModes, activeMode) {
+  const catalog =
+    Array.isArray(modeCatalog) && modeCatalog.length
+      ? modeCatalog
+      : [{ id: "standard", label: "Standard", description: "" }];
+
+  const allowedSet = new Set(allowedModes && allowedModes.length ? allowedModes : ["standard"]);
+  const nextMode = allowedSet.has(activeMode) ? activeMode : "standard";
+
+  selectEl.replaceChildren();
+  catalog.forEach((entry) => {
+    const opt = document.createElement("option");
+    opt.value = entry.id;
+    opt.textContent = entry.label;
+    opt.disabled = !allowedSet.has(entry.id);
+    selectEl.appendChild(opt);
+  });
+  selectEl.value = nextMode;
+  selectEl.disabled = catalog.length <= 1;
+
+  const activeEntry = catalog.find((entry) => entry.id === nextMode);
+  hintEl.textContent = activeEntry && activeEntry.description ? activeEntry.description : "";
+  return nextMode;
+}
+
 export function renderMatrixRows(matrixBody, matrixRows, matrixFilter, onPickTarget) {
   matrixBody.replaceChildren();
   if (!matrixRows.length) {

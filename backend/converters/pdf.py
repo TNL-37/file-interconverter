@@ -14,6 +14,7 @@ import pypdfium2 as pdfium
 
 from config import settings
 from converters.office import images_to_docx
+from converters.options import effective_render_scale
 from validators import ValidationError
 
 MIME_PDF = "application/pdf"
@@ -22,7 +23,11 @@ logger = logging.getLogger("file-interconverter")
 
 def render_pdf_pages(pdf_bytes: bytes, scale: float | None = None) -> list[Image.Image]:
     """Render PDF pages to PIL Images while enforcing the configured page cap."""
-    render_scale = scale if scale is not None else settings.pdf_render_scale
+    render_scale = (
+        scale
+        if scale is not None
+        else effective_render_scale(settings.pdf_render_scale)
+    )
     pdf = pdfium.PdfDocument(pdf_bytes)
     try:
         page_count = len(pdf)

@@ -9,6 +9,7 @@ import {
   renderLimitCards,
   renderManifestView,
   renderMatrixRows,
+  renderModeOptions,
   triggerBlobDownload,
 } from "./modules/ui.js";
 import { extractManifestFromZip } from "./modules/zip.js";
@@ -29,10 +30,13 @@ let runtimeLimits = {
 };
 let runtimeFeatures = { ocr: true, libreoffice: true, pdf2docx: true };
 let matrixRows = [];
+let modeCatalog = [];
+let mergeWarnings = {};
 let matrixFilter = "all";
 
 let activeNav = "single";
 let mode = "single";
+let conversionMode = "standard";
 let targetFormat = "pdf";
 let selectedFiles = [];
 let activeJob = null;
@@ -66,6 +70,8 @@ const fileListEl = document.getElementById("fileList");
 const emptyQueueState = document.getElementById("emptyQueueState");
 const lossyWarning = document.getElementById("lossyWarning");
 const statusEl = document.getElementById("status");
+const conversionModeSelect = document.getElementById("conversionModeSelect");
+const modeHint = document.getElementById("modeHint");
 const mergeToggle = document.getElementById("mergeToggle");
 const retryBtn = document.getElementById("retryBtn");
 const convertBtn = document.getElementById("convertBtn");
@@ -106,6 +112,46 @@ function setHealthState(state, label) {
 
 function hideRetry() {
   retryBtn.classList.add("hidden");
+}
+
+function computeAllowedModes() {
+  if (!modeCatalog.length) {
+    return ["standard"];
+  }
+  if (!selectedFiles.length) {
+    return modeCatalog.map((entry) => entry.id);
+  }
+  const sources = new Set(selectedFiles.map((item) => getExt(item.file.name)));
+  const allowed = new Set(["standard"]);
+
+  if (mode === "merge") {
+    if (targetFormat === "png" || targetFormat === "jpeg") {
+      allowed.add("fast");
+      allowed.add("high_quality");
+    } else if (sources.has("pdf") && ["txt", "docx", "pptx"].includes(targetFormat)) {
+      allowed.add("ocr");
+    }
+    return Array.from(allowed);
+  }
+
+  sources.forEach((src) => {
+    const match = matrixRows.find((r) => r.source === src && r.target === targetFormat);
+    if (match && Array.isArray(match.modes)) {
+      match.modes.forEach((m) => allowed.add(m));
+    }
+  });
+  return Array.from(allowed);
+}
+
+function syncModeSelector() {
+  const allowedModes = computeAllowedModes();
+  conversionMode = renderModeOptions(
+    conversionModeSelect,
+    modeHint,
+    modeCatalog,
+    allowedModes,
+    conversionMode
+  );
 }
 
 function switchNav(nav) {
@@ -194,37 +240,36 @@ function updateLossyWarning() {
     return;
   }
 
+  if (!matrixRows.length) {
+    lossyWarning.textContent =
+      "Fidelity notices are unavailable until backend metadata loads from /formats.";
+    lossyWarning.classList.remove("hidden");
+    return;
+  }
+
   const sources = new Set(selectedFiles.map((item) => getExt(item.file.name)));
-  const warnings = [];
+  const notes = [];
 
-  if (matrixRows.length) {
-    sources.forEach((src) => {
-      const match = matrixRows.find((r) => r.source === src && r.target === targetFormat);
-      if (match && match.warning && !warnings.includes(match.warning)) {
-        warnings.push(match.warning);
+  sources.forEach((src) => {
+    const match = matrixRows.find((r) => r.source === src && r.target === targetFormat);
+    if (!match) return;
+    if (match.warning) {
+      const detail = match.engine ? `${match.warning} (${match.engine})` : match.warning;
+      if (!notes.includes(detail)) {
+        notes.push(detail);
       }
-    });
-  } else if (sources.has("pdf") && targetFormat === "pptx") {
-    warnings.push("PDF → PPTX renders each page as an image slide (not editable text).");
-  } else if (
-    (sources.has("docx") && targetFormat === "pptx") ||
-    (sources.has("pptx") && targetFormat === "docx")
-  ) {
-    warnings.push(
-      "DOCX ↔ PPTX transfers extracted text only; layout and embedded images are dropped."
-    );
-  } else if (targetFormat === "txt" && (sources.has("png") || sources.has("jpeg"))) {
-    warnings.push("Image → TXT uses English OCR (Tesseract); accuracy depends on image clarity.");
+    }
+  });
+
+  if (mode === "merge" && mergeWarnings[targetFormat]) {
+    const mergeNote = mergeWarnings[targetFormat];
+    if (!notes.includes(mergeNote)) {
+      notes.push(mergeNote);
+    }
   }
 
-  if (mode === "merge" && ["txt", "docx", "pptx"].includes(targetFormat)) {
-    warnings.push(
-      "Cross-format merge into TXT/DOCX/PPTX combines extracted text. Choose PDF to preserve visual layouts."
-    );
-  }
-
-  if (warnings.length) {
-    lossyWarning.textContent = `Note: ${warnings.join(" ")}`;
+  if (notes.length) {
+    lossyWarning.textContent = `Note: ${notes.join(" ")}`;
     lossyWarning.classList.remove("hidden");
   } else {
     lossyWarning.classList.add("hidden");
@@ -332,6 +377,7 @@ function renderFiles() {
     fileCountBadge.classList.add("hidden");
   }
 
+  syncModeSelector();
   updateBudgetWidget();
   updateLossyWarning();
 }
@@ -445,6 +491,12 @@ async function fetchFormatsMetadata() {
   if (Array.isArray(data.matrix)) {
     matrixRows = data.matrix;
   }
+  if (Array.isArray(data.modes)) {
+    modeCatalog = data.modes;
+  }
+  if (data.merge_warnings && typeof data.merge_warnings === "object") {
+    mergeWarnings = data.merge_warnings;
+  }
   if (data.limits && typeof data.limits === "object") {
     runtimeLimits = {
       maxFileSizeMb: Number(data.limits.max_file_size_mb) || runtimeLimits.maxFileSizeMb,
@@ -476,6 +528,7 @@ async function runConversion() {
   hideRetry();
   const formData = new FormData();
   formData.append("target_format", targetFormat);
+  formData.append("mode", conversionMode);
   let endpoint = "/convert";
   if (mode === "single") {
     formData.append("file", selectedFiles[0].file);
@@ -627,6 +680,11 @@ matrixFilterChips.forEach((chip) => {
     matrixFilterChips.forEach((c) => c.classList.toggle("active", c === chip));
     refreshMatrixView();
   });
+});
+
+conversionModeSelect.addEventListener("change", () => {
+  conversionMode = conversionModeSelect.value || "standard";
+  syncModeSelector();
 });
 
 mergeToggle.addEventListener("change", () => {

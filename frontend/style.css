@@ -988,6 +988,40 @@ input:focus-visible {
   color: var(--on-grad);
 }
 
+.mode-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.mode-select {
+  padding: 0.34rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mode-select:hover,
+.mode-select:focus-visible {
+  border-color: var(--cyan);
+  outline: none;
+}
+
+.mode-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mode-hint {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
 .merge-option {
   display: inline-flex;
   align-items: center;

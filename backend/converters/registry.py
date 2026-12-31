@@ -22,6 +22,12 @@ from converters.office import (
     text_to_docx,
     text_to_pptx,
 )
+from converters.options import (
+    MERGE_WARNINGS,
+    conversion_mode,
+    effective_render_scale,
+    get_modes_payload,
+)
 from converters.pdf import MIME_PDF, append_pdf_pages, pdf_to_docx, render_pdf_pages
 from converters.text import MIME_TXT, extract_text, text_to_pdf
 from validators import ValidationError
@@ -37,6 +43,7 @@ class ConverterSpec:
     engine: str
     lossy: bool = False
     warning: str | None = None
+    modes: tuple[str, ...] = ("standard",)
 
     def run(
         self, file_bytes: bytes, base_name: str, target: str
@@ -78,7 +85,9 @@ def _doc_to_images(source: str) -> ConverterHandler:
         file_bytes: bytes, base_name: str, target: str
     ) -> tuple[bytes, str, str]:
         pdf_bytes = _to_pdf_bytes(file_bytes, source)
-        images = render_pdf_pages(pdf_bytes, scale=settings.pdf_render_scale)
+        images = render_pdf_pages(
+            pdf_bytes, scale=effective_render_scale(settings.pdf_render_scale)
+        )
         return pack_images(images, base_name, target)
 
     return handler
@@ -130,7 +139,9 @@ def _pdf_to_docx_handler(
 def _pdf_to_pptx_handler(
     file_bytes: bytes, base_name: str, _target: str
 ) -> tuple[bytes, str, str]:
-    images = render_pdf_pages(file_bytes, scale=settings.pdf_render_scale)
+    images = render_pdf_pages(
+        file_bytes, scale=effective_render_scale(settings.pdf_render_scale)
+    )
     return images_to_pptx(images), f"{base_name}.pptx", MIME_PPTX
 
 
@@ -199,12 +210,14 @@ DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = {
             "Complex layouts may differ; falls back to page images if "
             "structured conversion fails."
         ),
+        modes=("standard", "fast", "high_quality"),
     ),
     ("pdf", "pptx"): ConverterSpec(
         _pdf_to_pptx_handler,
         engine="pypdfium2+python-pptx",
         lossy=True,
         warning="PDF->PPTX renders each page as an image slide (not editable text).",
+        modes=("standard", "fast", "high_quality"),
     ),
     # Document -> Images
     ("pdf", "png"): ConverterSpec(
@@ -212,48 +225,56 @@ DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = {
         engine="pypdfium2+pillow",
         lossy=True,
         warning=_DOC_IMAGE_WARNING,
+        modes=("standard", "fast", "high_quality"),
     ),
     ("pdf", "jpeg"): ConverterSpec(
         _doc_to_images("pdf"),
         engine="pypdfium2+pillow",
         lossy=True,
         warning=_DOC_IMAGE_WARNING,
+        modes=("standard", "fast", "high_quality"),
     ),
     ("docx", "png"): ConverterSpec(
         _doc_to_images("docx"),
         engine="libreoffice+pypdfium2",
         lossy=True,
         warning=_DOC_IMAGE_WARNING,
+        modes=("standard", "fast", "high_quality"),
     ),
     ("docx", "jpeg"): ConverterSpec(
         _doc_to_images("docx"),
         engine="libreoffice+pypdfium2",
         lossy=True,
         warning=_DOC_IMAGE_WARNING,
+        modes=("standard", "fast", "high_quality"),
     ),
     ("pptx", "png"): ConverterSpec(
         _doc_to_images("pptx"),
         engine="libreoffice+pypdfium2",
         lossy=True,
         warning=_DOC_IMAGE_WARNING,
+        modes=("standard", "fast", "high_quality"),
     ),
     ("pptx", "jpeg"): ConverterSpec(
         _doc_to_images("pptx"),
         engine="libreoffice+pypdfium2",
         lossy=True,
         warning=_DOC_IMAGE_WARNING,
+        modes=("standard", "fast", "high_quality"),
     ),
     ("txt", "png"): ConverterSpec(
         _doc_to_images("txt"),
         engine="reportlab+pypdfium2",
         lossy=True,
         warning=_TXT_IMAGE_WARNING,
+        modes=("standard", "fast", "high_quality"),
     ),
     ("txt", "jpeg"): ConverterSpec(
         _doc_to_images("txt"),
         engine="reportlab+pypdfium2",
         lossy=True,
         warning=_TXT_IMAGE_WARNING,
+        modes=("standard", "fast", "high_quality"),
     ),
     # Remaining Document -> Document
     ("txt", "txt"): ConverterSpec(
@@ -276,6 +297,7 @@ DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = {
             "Text-only extraction drops images and formatting; "
             "scanned PDFs fall back to English OCR."
         ),
+        modes=("standard", "ocr"),
     ),
     ("pdf", "pdf"): ConverterSpec(
         _passthrough("pdf", MIME_PDF), engine="passthrough", lossy=False
@@ -316,19 +338,35 @@ CONVERTER_REGISTRY = DISPATCH_TABLE
 
 
 def convert_file(
-    file_bytes: bytes, source: str, target: str, base_name: str
+    file_bytes: bytes,
+    source: str,
+    target: str,
+    base_name: str,
+    *,
+    mode: str = "standard",
 ) -> tuple[bytes, str, str]:
     """Convert a single validated file using the registered dispatch table."""
     spec = DISPATCH_TABLE.get((source, target))
     if spec is None:
         raise ValidationError(f"Conversion from {source} to {target} is not supported.")
-    return spec.run(file_bytes, base_name, target)
+    with conversion_mode(mode):
+        return spec.run(file_bytes, base_name, target)
 
 
 def merge_files(
-    items: list[tuple[bytes, str, str]], target: str
+    items: list[tuple[bytes, str, str]],
+    target: str,
+    *,
+    mode: str = "standard",
 ) -> tuple[bytes, str, str]:
     """Merge multiple validated files (even across formats) into one output."""
+    with conversion_mode(mode):
+        return _merge_files_impl(items, target)
+
+
+def _merge_files_impl(
+    items: list[tuple[bytes, str, str]], target: str
+) -> tuple[bytes, str, str]:
     if target == "pdf":
         writer = PdfWriter()
         total_pages = 0
@@ -362,7 +400,10 @@ def merge_files(
             else:
                 pdf_bytes = _to_pdf_bytes(file_bytes, source)
                 all_images.extend(
-                    render_pdf_pages(pdf_bytes, scale=settings.pdf_render_scale)
+                    render_pdf_pages(
+                        pdf_bytes,
+                        scale=effective_render_scale(settings.pdf_render_scale),
+                    )
                 )
             if len(all_images) > settings.max_pdf_pages:
                 raise ValidationError(
@@ -384,9 +425,12 @@ def get_formats_payload() -> dict[str, Any]:
                 "engine": spec.engine,
                 "lossy": spec.lossy,
                 "warning": spec.warning,
+                "modes": list(spec.modes),
             }
             for (source, target), spec in sorted(DISPATCH_TABLE.items())
         ],
+        "modes": get_modes_payload(),
+        "merge_warnings": dict(MERGE_WARNINGS),
         "limits": settings.public_limits(),
         "features": settings.feature_flags(),
     }

@@ -24,6 +24,7 @@ from converters import (
     convert_file,
     get_formats_payload,
     merge_files,
+    validate_conversion_mode,
 )
 from errors import error_response, resolve_error
 from observability import (
@@ -93,6 +94,7 @@ _ALLOWED_CTX_KEYS = {
     "file_count",
     "succeeded",
     "failed",
+    "mode",
 }
 
 
@@ -404,12 +406,14 @@ def convert() -> Response | tuple[Response, int]:
     _set_log_ctx(target_format=target)
 
     try:
+        mode = validate_conversion_mode(request.form.get("mode"))
+        _set_log_ctx(mode=mode)
         file_bytes, source, base_name = _parse_and_validate_upload(
             request.files["file"], record_size=True
         )
         _set_log_ctx(source_format=source)
         data, download_name, mimetype = convert_file(
-            file_bytes, source, target, base_name
+            file_bytes, source, target, base_name, mode=mode
         )
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
@@ -445,7 +449,12 @@ def convert_batch() -> Response | tuple[Response, int]:
     if target not in SUPPORTED_FORMATS:
         _record_error_code("UNSUPPORTED_FORMAT")
         return error_response("UNSUPPORTED_FORMAT", "Unsupported target format.")
-    _set_log_ctx(target_format=target, file_count=len(files))
+    try:
+        mode = validate_conversion_mode(request.form.get("mode"))
+    except ValidationError as exc:
+        _record_error_code(exc.code)
+        return error_response(exc.code, str(exc))
+    _set_log_ctx(target_format=target, file_count=len(files), mode=mode)
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)
     _record_input_size(total_bytes)
@@ -493,7 +502,9 @@ def convert_batch() -> Response | tuple[Response, int]:
                     file_storage, pre_read_bytes=raw_bytes
                 )
                 seen_sources.add(source)
-                data, out_name, _ = convert_file(file_bytes, source, target, base_name)
+                data, out_name, _ = convert_file(
+                    file_bytes, source, target, base_name, mode=mode
+                )
                 safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
                 if safe_out in used_names:
                     if "." in safe_out:
@@ -602,7 +613,12 @@ def merge() -> Response | tuple[Response, int]:
     if target not in SUPPORTED_FORMATS:
         _record_error_code("UNSUPPORTED_FORMAT")
         return error_response("UNSUPPORTED_FORMAT", "Unsupported target format.")
-    _set_log_ctx(target_format=target, file_count=len(files))
+    try:
+        mode = validate_conversion_mode(request.form.get("mode"))
+    except ValidationError as exc:
+        _record_error_code(exc.code)
+        return error_response(exc.code, str(exc))
+    _set_log_ctx(target_format=target, file_count=len(files), mode=mode)
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)
     _record_input_size(total_bytes)
@@ -623,7 +639,7 @@ def merge() -> Response | tuple[Response, int]:
             sources = {src for _, src, _ in validated}
             merge_source = next(iter(sources)) if len(sources) == 1 else "mixed"
             _set_log_ctx(source_format=merge_source)
-            data, download_name, mimetype = merge_files(validated, target)
+            data, download_name, mimetype = merge_files(validated, target, mode=mode)
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
         _record_error_code(exc.code)
