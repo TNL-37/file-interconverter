@@ -8,10 +8,9 @@ Full-stack, stateless document and image interconverter supporting single-file c
 
 ## Screenshots
 
-<!-- TODO: Capture and commit screenshots under docs/screenshots/ -->
 | Dark Mode | Light Mode | Mobile |
 | :--- | :--- | :--- |
-| `docs/screenshots/desktop-dark.png` *(placeholder)* | `docs/screenshots/desktop-light.png` *(placeholder)* | `docs/screenshots/mobile.png` *(placeholder)* |
+| ![Desktop Dark Mode](docs/screenshots/desktop-dark.png) | ![Desktop Light Mode](docs/screenshots/desktop-light.png) | ![Mobile View](docs/screenshots/mobile.png) |
 
 ## Architecture
 
@@ -212,7 +211,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local checks, converter conventions
 
 ## Licensing
 
-No repository `LICENSE` file is present yet.
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [`LICENSE`](LICENSE).
 
-- `pdf2docx==0.5.8` depends on **PyMuPDF**, which is licensed under **AGPL-3.0** (commercial licensing is also offered by Artifex).
-- Choose between **AGPL-3.0** (aligning with PyMuPDF for networked/SaaS deployment) or replacing `pdf2docx`/PyMuPDF before publishing under a permissive license such as MIT or Apache-2.0.
+- `pdf2docx==0.5.8` depends on **PyMuPDF** (`AGPL-3.0`; commercial licensing is also offered by Artifex).
+- Licensing the repository under **AGPL-3.0** preserves full `PDF → DOCX` layout fidelity while keeping terms aligned across hosted deployments.

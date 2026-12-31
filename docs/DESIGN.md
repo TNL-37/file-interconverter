@@ -19,7 +19,7 @@
 - **Rate Limiting & Proxy Handling:** `ProxyFix` configured via `TRUSTED_PROXY_COUNT` with right-indexed `X-Forwarded-For` IP derivation (`backend/rate_limit.py`). Default limit `120 per hour`, `RATELIMIT_STORAGE_URI` defaults to `memory://` (logs a startup warning) and supports shared Redis via bundled `redis==7.4.1`.
 - **Observability:** Structured single-line JSON logs (`JsonLogFormatter` in `backend/observability.py`) with `X-Request-ID`, `url_rule` routes, coarsened `size_bucket`, `error_type`-only failure logging, and request option telemetry (`mode`, `quality`, `ocr_lang`, `max_dim`, `strip_metadata`, `rotate`) guarded by `backend/tests/test_contracts.py`.
 - **Limits (defaults):** `15 MB` per file, `5` files max per batch/merge, `50 MB` combined batch/merge cap (`MAX_CONTENT_LENGTH = 55 MB` with `5 MB` overhead), `30` PDF pages, `Image.MAX_IMAGE_PIXELS = 25_000_000`, `2000` ZIP entries, `200 MB` uncompressed OOXML cap, `100x` compression ratio (`>=64 KB`), `90s` LibreOffice timeout, `100s` batch/merge budgets, `120s` Gunicorn timeout (`--workers 2 --threads 4`).
-- **Licensing note:** `pdf2docx==0.5.8` depends on `PyMuPDF` (`AGPL-3.0`). No `LICENSE` file exists yet (**C11** / A13).
+- **Licensing:** Repository licensed under **GNU AGPL-3.0** (`LICENSE`), aligning with `pdf2docx==0.5.8` / `PyMuPDF` (**C11**).
 
 ## 2. Baseline Audit Results (Phase 0.1)
 
@@ -97,18 +97,18 @@
 | C8 | Done (`4ecdf4f`) | Added exempt `GET /ready` probe checking enabled engines (`soffice`, `tesseract`, `pdf2docx`) without leaking paths/versions |
 | C9 | Done | Synced `docs/DESIGN.md` Sections 1, 3, and 4 with current architecture, 36-route matrix, and A1–C17 status |
 | C10 | Done | Synced `README.md` and `CONTRIBUTING.md` with `/ready`, B1–B10 params, `.env.example`, `docker-compose.yml`, `render.yaml`, and Redis profile |
-| C11 | Planned | Confirm license choice (`AGPL-3.0` vs replacing `pdf2docx`/`PyMuPDF`) and add `LICENSE` |
+| C11 | Done | Added official GNU AGPL-3.0 `LICENSE` matching `pdf2docx==0.5.8` / `PyMuPDF` to preserve full `PDF → DOCX` fidelity; updated `README.md` licensing section |
 | C12 | Done | Expanded edge-branch tests for `office.py` (99%, `4ecdf4f`), `validators.py` (97%, `460569b`), and `text.py` (`test_text_coverage.py`) |
 | C13 | Done | Added `select:focus-visible`, `.output-name-input.input-error`, `aria-invalid` error helpers, and `aria-pressed` sync on `.matrix-filter-chip` buttons |
 | C14 | Done | Added pre-flight client validation in `frontend/app.js` for 0-byte files, PDF `page_range` syntax, alphanumeric `output_name`, and `max_dim` bounds + E2E test #11 |
 | C15 | Done | Added `test_security_c15.py` verifying XMP + Info PDF metadata stripping and `X-Request-ID` / sanitized envelopes on `429`, `500`, `503`, and `504` |
 | C16 | Done (`09252e2`) | Added `docker compose config -q` to `ci.yml` and expanded `test_integration_live.py` with `/ready` and B3–B10 container checks |
-| C17 | Planned | Release cleanup, README screenshots, and v1.0.0 checklist |
+| C17 | Done | Captured live `docs/screenshots/{desktop-dark,desktop-light,mobile}.png` via Playwright, replaced `README.md` placeholders, cleaned local artifacts, and prepared `v1.0.0` release |
 
 ## 5. Known Constraints & Open Questions
 
 - Local machine has Python 3.14.7 without `soffice`, `tesseract`, `gs`, or a running Docker daemon; LibreOffice/Tesseract/Docker integration tests run in GitHub Actions CI.
-- Live Render backend URL confirmed as `https://file-interconverter-api-v2.onrender.com` (B1–B11 verified live). Need user confirmation on license choice (considering PyMuPDF `AGPL-3.0`) in **C11** (A13).
+- Live Render backend URL confirmed as `https://file-interconverter-api-v2.onrender.com` (`/health` and `/ready` verified `200`). Repository licensed under **AGPL-3.0** (`LICENSE`).
 
 ## 6. Error Code Catalog (A6)
 
