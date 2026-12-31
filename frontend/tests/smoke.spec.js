@@ -598,3 +598,77 @@ test("strip PDF metadata and image max dimension controls send form fields", asy
   expect(bodies[1]).toContain('name="max_dim"');
   expect(bodies[1]).toContain("640");
 });
+
+test("pre-flight validation blocks bad inputs and syncs ARIA state before upload", async ({
+  page,
+}) => {
+  await mockBaseEndpoints(page);
+  let convertCalls = 0;
+  await page.route("**/convert", async (route) => {
+    convertCalls += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/pdf",
+      headers: CORS_HEADERS,
+      body: Buffer.from("%PDF-1.4\n%%EOF"),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+
+  // C13: matrix filter chips expose aria-pressed
+  await page.locator('.nav-tab[data-nav="matrix"]').click();
+  const allChip = page.locator('.matrix-filter-chip[data-mfilter="all"]');
+  const pdfChip = page.locator('.matrix-filter-chip[data-mfilter="pdf"]');
+  await expect(allChip).toHaveAttribute("aria-pressed", "true");
+  await expect(pdfChip).toHaveAttribute("aria-pressed", "false");
+  await pdfChip.click();
+  await expect(pdfChip).toHaveAttribute("aria-pressed", "true");
+  await expect(allChip).toHaveAttribute("aria-pressed", "false");
+  await page.locator('.nav-tab[data-nav="single"]').click();
+
+  // C14: 0-byte empty file rejected before queueing
+  await page.setInputFiles("#fileInput", {
+    name: "empty.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.alloc(0),
+  });
+  await expect(page.locator("#status")).toContainText("empty (0 bytes)");
+  await expect(page.locator("#convertBtn")).toBeDisabled();
+
+  // Queue valid PDF and verify page_range + output_name pre-flight rejection
+  await page.setInputFiles("#fileInput", {
+    name: "sample.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await page.locator("#pageRangeInput").fill("abc");
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#pageRangeInput")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#status")).toContainText("Invalid page range");
+  expect(convertCalls).toBe(0);
+
+  await page.locator("#pageRangeInput").fill("5-2");
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#pageRangeInput")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#status")).toContainText("start must not exceed end");
+  expect(convertCalls).toBe(0);
+
+  await page.locator("#pageRangeInput").fill("");
+  await expect(page.locator("#pageRangeInput")).not.toHaveAttribute("aria-invalid", "true");
+  await page.locator("#outputNameInput").fill("!!!");
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#outputNameInput")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#status")).toContainText("letter or number");
+  expect(convertCalls).toBe(0);
+
+  // Switch to JPEG and verify max_dim pre-flight rejection
+  await page.locator("#outputNameInput").fill("");
+  await page.locator('#targetFormatPills .pill-btn[data-target="jpeg"]').click();
+  await page.locator("#maxDimInput").fill("50");
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#maxDimInput")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#status")).toContainText("100 and 4096");
+  expect(convertCalls).toBe(0);
+});

@@ -99,7 +99,8 @@
 | C10 | Done | Synced `README.md` and `CONTRIBUTING.md` with `/ready`, B1–B10 params, `.env.example`, `docker-compose.yml`, `render.yaml`, and Redis profile |
 | C11 | Planned | Confirm license choice (`AGPL-3.0` vs replacing `pdf2docx`/`PyMuPDF`) and add `LICENSE` |
 | C12 | Done | Expanded edge-branch tests for `office.py` (99%, `4ecdf4f`), `validators.py` (97%, `460569b`), and `text.py` (`test_text_coverage.py`) |
-| C13–C14 | Planned | Frontend accessibility/limit-sync audit and pre-flight UX validation |
+| C13 | Done | Added `select:focus-visible`, `.output-name-input.input-error`, `aria-invalid` error helpers, and `aria-pressed` sync on `.matrix-filter-chip` buttons |
+| C14 | Done | Added pre-flight client validation in `frontend/app.js` for 0-byte files, PDF `page_range` syntax, alphanumeric `output_name`, and `max_dim` bounds + E2E test #11 |
 | C15 | Done | Added `test_security_c15.py` verifying XMP + Info PDF metadata stripping and `X-Request-ID` / sanitized envelopes on `429`, `500`, `503`, and `504` |
 | C16 | Done (`09252e2`) | Added `docker compose config -q` to `ci.yml` and expanded `test_integration_live.py` with `/ready` and B3–B10 container checks |
 | C17 | Planned | Release cleanup, README screenshots, and v1.0.0 checklist |

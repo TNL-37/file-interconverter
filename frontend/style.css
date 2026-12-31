@@ -1139,6 +1139,11 @@ input:focus-visible {
   outline: none;
 }
 
+.output-name-input.input-error {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px var(--danger-bg);
+}
+
 .strip-metadata-row,
 .max-dim-row {
   display: flex;

@@ -140,17 +140,30 @@ function hasQueuedPdf() {
   return selectedFiles.some((item) => getExt(item.file.name) === "pdf");
 }
 
+function clearFieldError(el) {
+  if (!el) return;
+  el.classList.remove("input-error");
+  el.removeAttribute("aria-invalid");
+}
+
+function markFieldError(el) {
+  if (!el) return;
+  el.classList.add("input-error");
+  el.setAttribute("aria-invalid", "true");
+  el.focus();
+}
+
 function clearPasswordInput() {
   pdfPasswordInput.value = "";
   pdfPasswordInput.type = "password";
-  pdfPasswordInput.classList.remove("input-error");
+  clearFieldError(pdfPasswordInput);
   togglePasswordBtn.textContent = "Show";
   togglePasswordBtn.setAttribute("aria-pressed", "false");
 }
 
 function clearPageRangeInput() {
   pageRangeInput.value = "";
-  pageRangeInput.classList.remove("input-error");
+  clearFieldError(pageRangeInput);
 }
 
 function syncPasswordRow() {
@@ -236,6 +249,7 @@ function syncB8B9Rows() {
   maxDimRow.classList.toggle("hidden", !showMaxDim);
   if (!showMaxDim) {
     maxDimInput.value = "";
+    clearFieldError(maxDimInput);
   } else {
     maxDimInput.min = String(maxDimBounds.min);
     maxDimInput.max = String(maxDimBounds.max);
@@ -550,6 +564,10 @@ function addFiles(incoming) {
   const files = Array.from(incoming);
 
   for (const file of files) {
+    if (file.size === 0) {
+      setStatus(`"${file.name}" is empty (0 bytes).`, "error");
+      continue;
+    }
     if (file.size > maxSingleBytes) {
       setStatus(`"${file.name}" exceeds the ${runtimeLimits.maxFileSizeMb} MB limit.`, "error");
       continue;
@@ -701,6 +719,58 @@ async function runConversion() {
   if (activeJob || !selectedFiles.length) return;
 
   hideRetry();
+  clearFieldError(pdfPasswordInput);
+  clearFieldError(pageRangeInput);
+  clearFieldError(maxDimInput);
+  clearFieldError(outputNameInput);
+
+  const rawPageRange = pageRangeInput.value.trim();
+  if (mode === "single" && hasQueuedPdf() && rawPageRange) {
+    const pageRangeRe = /^[1-9]\d*(?:\s*-\s*[1-9]\d*)?(?:\s*,\s*[1-9]\d*(?:\s*-\s*[1-9]\d*)?)*$/;
+    const pageTokens = rawPageRange.split(",");
+    if (pageTokens.length > 50) {
+      markFieldError(pageRangeInput);
+      setStatus("Page range exceeds maximum segments (50).", "error");
+      return;
+    }
+    const hasReversedRange =
+      pageRangeRe.test(rawPageRange) &&
+      rawPageRange.split(",").some((part) => {
+        const bounds = part.split("-").map((n) => Number(n.trim()));
+        return bounds.length === 2 && bounds[0] > bounds[1];
+      });
+    if (!pageRangeRe.test(rawPageRange) || hasReversedRange) {
+      markFieldError(pageRangeInput);
+      setStatus(
+        hasReversedRange
+          ? "Page range start must not exceed end."
+          : 'Invalid page range. Use 1-based pages or ranges like "1-3, 5".',
+        "error"
+      );
+      return;
+    }
+  }
+
+  const rawOutputName = outputNameInput.value.trim();
+  if (rawOutputName && !/[A-Za-z0-9]/.test(rawOutputName)) {
+    markFieldError(outputNameInput);
+    setStatus("Custom output name must contain at least one letter or number (A–Z, 0–9).", "error");
+    return;
+  }
+
+  const rawMaxDim = maxDimInput.value.trim();
+  if ((targetFormat === "png" || targetFormat === "jpeg") && rawMaxDim) {
+    const dimVal = Number(rawMaxDim);
+    if (!/^\d+$/.test(rawMaxDim) || dimVal < maxDimBounds.min || dimVal > maxDimBounds.max) {
+      markFieldError(maxDimInput);
+      setStatus(
+        `Max dimension must be a whole number between ${maxDimBounds.min} and ${maxDimBounds.max} px.`,
+        "error"
+      );
+      return;
+    }
+  }
+
   const formData = new FormData();
   formData.append("target_format", targetFormat);
   formData.append("mode", conversionMode);
@@ -728,8 +798,6 @@ async function runConversion() {
   if (mode === "single" && hasQueuedPdf() && pageRangeInput.value.trim()) {
     formData.append("page_range", pageRangeInput.value.trim());
   }
-  pdfPasswordInput.classList.remove("input-error");
-  pageRangeInput.classList.remove("input-error");
   let endpoint = "/convert";
   if (mode === "single") {
     formData.append("file", selectedFiles[0].file);
@@ -815,13 +883,11 @@ async function runConversion() {
     retryBtn.classList.remove("hidden");
     if (res.errorCode === "VALIDATION_ERROR" && /page range|page numbers/i.test(errMsg)) {
       pageRangeRow.classList.remove("hidden");
-      pageRangeInput.classList.add("input-error");
-      pageRangeInput.focus();
+      markFieldError(pageRangeInput);
     }
     if (res.errorCode === "PDF_PASSWORD_REQUIRED" || res.errorCode === "PDF_PASSWORD_INVALID") {
       pdfPasswordRow.classList.remove("hidden");
-      pdfPasswordInput.classList.add("input-error");
-      pdfPasswordInput.focus();
+      markFieldError(pdfPasswordInput);
     }
     setStatus(`${errMsg}${reqSuffix}`, "error");
     recordHistory(
@@ -880,7 +946,11 @@ filterChips.forEach((chip) => {
     setTargetFormat(fmt);
     if (activeNav === "matrix") {
       matrixFilter = fmt;
-      matrixFilterChips.forEach((c) => c.classList.toggle("active", c.dataset.mfilter === fmt));
+      matrixFilterChips.forEach((c) => {
+        const isActive = c.dataset.mfilter === fmt;
+        c.classList.toggle("active", isActive);
+        c.setAttribute("aria-pressed", String(isActive));
+      });
       refreshMatrixView();
     }
   });
@@ -889,7 +959,11 @@ filterChips.forEach((chip) => {
 matrixFilterChips.forEach((chip) => {
   chip.addEventListener("click", () => {
     matrixFilter = chip.dataset.mfilter;
-    matrixFilterChips.forEach((c) => c.classList.toggle("active", c === chip));
+    matrixFilterChips.forEach((c) => {
+      const isActive = c === chip;
+      c.classList.toggle("active", isActive);
+      c.setAttribute("aria-pressed", String(isActive));
+    });
     refreshMatrixView();
   });
 });
@@ -910,11 +984,19 @@ imageQualityInput.addEventListener("input", () => {
 });
 
 pageRangeInput.addEventListener("input", () => {
-  pageRangeInput.classList.remove("input-error");
+  clearFieldError(pageRangeInput);
 });
 
 pdfPasswordInput.addEventListener("input", () => {
-  pdfPasswordInput.classList.remove("input-error");
+  clearFieldError(pdfPasswordInput);
+});
+
+maxDimInput.addEventListener("input", () => {
+  clearFieldError(maxDimInput);
+});
+
+outputNameInput.addEventListener("input", () => {
+  clearFieldError(outputNameInput);
 });
 
 togglePasswordBtn.addEventListener("click", () => {
@@ -955,6 +1037,8 @@ clearQueueBtn.addEventListener("click", () => {
   selectedFiles = [];
   clearPasswordInput();
   clearPageRangeInput();
+  clearFieldError(maxDimInput);
+  clearFieldError(outputNameInput);
   hideRetry();
   setStatus("");
   renderFiles();
