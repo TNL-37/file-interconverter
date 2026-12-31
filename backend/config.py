@@ -85,6 +85,8 @@ class Config:
     max_zip_uncompressed_mb: int
     max_zip_compression_ratio: int
     libreoffice_timeout_sec: int
+    libreoffice_cpu_limit_sec: int
+    libreoffice_memory_limit_mb: int
     libreoffice_acquire_timeout_sec: float
     libreoffice_retry_after_sec: int
     batch_budget_sec: int
@@ -167,6 +169,12 @@ class Config:
             ),
             libreoffice_timeout_sec=_env_int(
                 "LIBREOFFICE_TIMEOUT_SEC", 90, min_value=5
+            ),
+            libreoffice_cpu_limit_sec=_env_int(
+                "LIBREOFFICE_CPU_LIMIT_SEC", 90, min_value=1
+            ),
+            libreoffice_memory_limit_mb=_env_int(
+                "LIBREOFFICE_MEMORY_LIMIT_MB", 1024, min_value=0
             ),
             libreoffice_acquire_timeout_sec=_env_float(
                 "LIBREOFFICE_ACQUIRE_TIMEOUT_SEC", 5.0, min_value=0.0

@@ -1,18 +1,23 @@
-"""Office document converters (LibreOffice headless, DOCX, and PPTX builders)."""
+"""Office document converters (hardened LibreOffice headless, DOCX, and PPTX)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from io import BytesIO
+import math
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import tempfile
 import textwrap
 import threading
 import time
+from typing import Any
+import uuid
 
 from docx import Document
 from docx.shared import Inches
@@ -21,6 +26,11 @@ from pptx import Presentation
 from pptx.util import Inches as PptxInches
 
 from config import settings
+
+try:
+    import resource as _resource_mod
+except ImportError:  # pragma: no cover - Windows does not ship resource
+    _resource_mod = None
 
 MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 MIME_PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -110,13 +120,110 @@ def acquire_libreoffice_slot(
         _libreoffice_semaphore.release()
 
 
+def _set_rlimit_capped(res_mod: Any, limit_const: int, target: int) -> None:
+    """Apply a POSIX resource limit without attempting to raise the hard cap."""
+    _, hard = res_mod.getrlimit(limit_const)
+    if hard == res_mod.RLIM_INFINITY:
+        res_mod.setrlimit(limit_const, (target, target))
+    else:
+        capped = min(target, hard)
+        res_mod.setrlimit(limit_const, (capped, hard))
+
+
+def _build_preexec_fn(
+    cpu_limit_sec: int,
+    memory_limit_mb: int,
+    res_mod: Any | None = None,
+) -> Callable[[], None] | None:
+    """Build a POSIX preexec_fn that applies CPU and address-space limits."""
+    mod = res_mod if res_mod is not None else _resource_mod
+    if mod is None:
+        return None
+    cpu_cap = max(1, int(cpu_limit_sec))
+    mem_bytes = max(0, int(memory_limit_mb)) * 1024 * 1024
+
+    def _apply_limits() -> None:
+        try:
+            _set_rlimit_capped(mod, mod.RLIMIT_CPU, cpu_cap)
+        except (OSError, ValueError):
+            pass
+        if mem_bytes > 0 and hasattr(mod, "RLIMIT_AS"):
+            try:
+                _set_rlimit_capped(mod, mod.RLIMIT_AS, mem_bytes)
+            except (OSError, ValueError):
+                pass
+
+    return _apply_limits
+
+
+def _kill_process_group(proc: subprocess.Popen[str]) -> None:
+    """Terminate the spawned subprocess and its process group when supported."""
+    if proc.poll() is not None:
+        return
+    if os.name == "posix" and hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def _drain_after_kill(proc: subprocess.Popen[str]) -> None:
+    """Reap a terminated subprocess and close pipes without blocking indefinitely."""
+    try:
+        proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+    except Exception:
+        pass
+
+
+def _build_libreoffice_command(
+    input_path: str,
+    outdir: str,
+    profile_uri: str,
+    target_ext: str,
+) -> list[str]:
+    """Assemble hardened headless LibreOffice CLI arguments."""
+    return [
+        "soffice",
+        f"-env:UserInstallation={profile_uri}",
+        "--headless",
+        "--norestore",
+        "--nolockcheck",
+        "--nodefault",
+        "--nologo",
+        "--nofirststartwizard",
+        "--convert-to",
+        target_ext,
+        "--outdir",
+        outdir,
+        input_path,
+    ]
+
+
 def convert_with_libreoffice(
     file_bytes: bytes,
     source_ext: str,
     target_ext: str,
     timeout: int | None = None,
 ) -> BytesIO:
-    """Convert Office documents via headless LibreOffice with an isolated user profile."""
+    """Convert Office documents via hardened headless LibreOffice."""
     effective_timeout = float(
         timeout if timeout is not None else settings.libreoffice_timeout_sec
     )
@@ -129,49 +236,64 @@ def convert_with_libreoffice(
                 )
             effective_timeout = min(effective_timeout, remaining)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = tempfile.mkdtemp(prefix="fi_lo_")
+        proc: subprocess.Popen[str] | None = None
+        try:
             input_path = os.path.join(tmpdir, f"input.{source_ext}")
-            profile_dir = os.path.join(tmpdir, "lo_profile")
+            profile_dir = os.path.join(tmpdir, f"lo_profile_{uuid.uuid4().hex}")
             os.makedirs(profile_dir, exist_ok=True)
             profile_uri = Path(profile_dir).as_uri()
 
             with open(input_path, "wb") as out_f:
                 out_f.write(file_bytes)
 
-            try:
-                result = subprocess.run(
-                    [
-                        "soffice",
-                        f"-env:UserInstallation={profile_uri}",
-                        "--headless",
-                        "--nologo",
-                        "--nofirststartwizard",
-                        "--convert-to",
-                        target_ext,
-                        "--outdir",
-                        tmpdir,
-                        input_path,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=effective_timeout,
+            cmd = _build_libreoffice_command(
+                input_path, tmpdir, profile_uri, target_ext
+            )
+            cpu_limit = min(
+                settings.libreoffice_cpu_limit_sec,
+                max(1, int(math.ceil(effective_timeout))),
+            )
+            popen_kwargs: dict[str, Any] = {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.PIPE,
+                "text": True,
+                "cwd": tmpdir,
+            }
+            if os.name == "posix":
+                popen_kwargs["start_new_session"] = True
+                preexec = _build_preexec_fn(
+                    cpu_limit, settings.libreoffice_memory_limit_mb
                 )
+                if preexec is not None:
+                    popen_kwargs["preexec_fn"] = preexec
+            elif hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
+                popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+
+            proc = subprocess.Popen(cmd, **popen_kwargs)
+            try:
+                proc.communicate(timeout=effective_timeout)
             except subprocess.TimeoutExpired as exc:
+                _kill_process_group(proc)
+                _drain_after_kill(proc)
                 raise ConversionTimeoutError(
                     "Document conversion timed out. Try a smaller file."
                 ) from exc
+            except BaseException:
+                _kill_process_group(proc)
+                _drain_after_kill(proc)
+                raise
 
             output_path = os.path.join(tmpdir, f"input.{target_ext}")
-            if result.returncode != 0 or not os.path.exists(output_path):
-                raise RuntimeError(
-                    f"LibreOffice failed (code {result.returncode}): "
-                    f"{result.stderr or result.stdout}"
-                )
+            if proc.returncode != 0 or not os.path.exists(output_path):
+                raise RuntimeError(f"LibreOffice failed (code {proc.returncode}).")
 
             with open(output_path, "rb") as in_f:
                 buf = BytesIO(in_f.read())
             buf.seek(0)
             return buf
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def images_to_docx(images: list[Image.Image]) -> bytes:
