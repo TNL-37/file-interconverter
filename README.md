@@ -142,7 +142,7 @@ See [`backend/.env.example`](backend/.env.example) for a complete template inclu
 
 ### Backend (Render / Docker)
 
-1. Use the included [`render.yaml`](render.yaml) Blueprint or deploy `backend/` directly with `backend/Dockerfile` (base image pinned to `python:3.11-slim-bookworm@sha256:239247b4474bd06f64928957080b8b3f0e6b889288c1d1c9cbe77ad489628254`).
+1. Use the included [`render.yaml`](render.yaml) Blueprint or deploy `backend/` directly with `backend/Dockerfile` (base image pinned to `python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017`).
 2. Set `ALLOWED_ORIGINS` to your deployed frontend origin (comma-separated, no trailing slashes).
 3. Set `TRUSTED_PROXY_COUNT` to match the reverse-proxy hops in front of Gunicorn (`1` is typically right on Render; verify against real `X-Forwarded-For` headers).
 4. Set `RATELIMIT_STORAGE_URI` to a shared Redis/Upstash URI (e.g., `redis://host:6379/0`) in production so rate limits persist across workers/restarts.
@@ -163,7 +163,7 @@ The frontend reads the backend URL exclusively from `frontend/config.js` (`windo
 
 - **Ephemeral Processing:** Uploaded files are processed in memory (`BytesIO`) or scoped temporary directories deleted after each request. Application code does not persist uploaded files or log filenames, passwords, or contents; hosting platforms may still retain standard HTTP access logs.
 - **Dependency Advisory Note:** CI `pip-audit` currently ignores `CVE-2026-137940` (Pillow `13.0.0`, no upstream fix confirmed yet). It triggers only on `ImageMath` divide/modulo by `-1` against a mode-`I` TIFF; this API accepts PNG/JPEG only and does not use `ImageMath`.
-- **Dependency Pin Note:** Pinned `pypdfium2==4.30.0` (avoiding yanked `4.30.1` for `crbug.com/387277993`) and verified `X-Request-ID` / sanitized envelopes across `429`, `500`, `503`, and `504` responses.
+- **Dependency Pin Note:** Upgraded to `pypdfium2==5.16.1` (past yanked `4.30.1`, `crbug.com/387277993`), `reportlab==5.2.0`, `gunicorn==27.0.1`, and `pytest-cov==7.1.0` and verified `X-Request-ID` / sanitized envelopes across `429`, `500`, `503`, and `504` responses.
 
 ## Local Development
 

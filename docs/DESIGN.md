@@ -6,7 +6,7 @@
 
 ## 1. Current Architecture
 
-- **Backend (`backend/`):** Modular Flask + Gunicorn REST API (`app.py`, `config.py`, `errors.py`, `observability.py`, `rate_limit.py`, `validators.py`, and `converters/{image,office,options,pdf,registry,text}.py`). Packaged in `backend/Dockerfile` pinned to `python:3.11-slim-bookworm@sha256:239247b4474bd06f64928957080b8b3f0e6b889288c1d1c9cbe77ad489628254` with `libreoffice`, `fonts-dejavu`, `fonts-liberation`, `fonts-lohit-deva`, `tesseract-ocr`, and `curl`, running as non-root `appuser`. Stateless: uploads are processed in `BytesIO` or scoped `tempfile.TemporaryDirectory()` / `finally`-cleaned temp directories and not persisted.
+- **Backend (`backend/`):** Modular Flask + Gunicorn REST API (`app.py`, `config.py`, `errors.py`, `observability.py`, `rate_limit.py`, `validators.py`, and `converters/{image,office,options,pdf,registry,text}.py`). Packaged in `backend/Dockerfile` pinned to `python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017` with `libreoffice`, `fonts-dejavu`, `fonts-liberation`, `fonts-lohit-deva`, `tesseract-ocr`, and `curl`, running as non-root `appuser`. Stateless: uploads are processed in `BytesIO` or scoped `tempfile.TemporaryDirectory()` / `finally`-cleaned temp directories and not persisted.
 - **Ops & Deployment Templates:** `backend/.env.example`, `backend/gunicorn.conf.py`, `docker-compose.yml` (with optional `profiles: ["redis"]` service), and `render.yaml` Blueprint for Render (`https://file-interconverter-api-v2.onrender.com`).
 - **Frontend (`frontend/`):** Vanilla HTML/CSS/ES Modules (`index.html`, `app.js`, `config.js`, `style.css`, `modules/{api,theme,ui,zip}.js`), deployed statically on Vercel with strict `frontend/vercel.json` CSP (`default-src 'self'`, no `'unsafe-inline'`).
 - **Endpoints:**
@@ -25,7 +25,7 @@
 
 | Check | Result | Notes |
 | :--- | :--- | :--- |
-| Local venv Python | `Python 3.14.7` | Dockerfile & CI target `Python 3.11` |
+| Local venv Python | `Python 3.14.7` | Baseline targeted `Python 3.11`; current Dockerfile & CI run `Python 3.15` |
 | `ruff check backend` | `All checks passed!` | `ruff==0.11.2` |
 | `ruff format --check backend` | `4 files would be reformatted` | Resolved in subsequent commits (`41 files already formatted`) |
 | `pytest -v` (before installing missing deps) | Collection error | `ModuleNotFoundError: No module named 'flask_limiter'` |
@@ -107,6 +107,7 @@
 
 ## 5. Known Constraints & Open Questions
 
+- **Post-v1.0.0 Dependabot sync (2027-01-01):** Upgraded `actions/checkout@v7`, `actions/setup-python@v7`, `actions/setup-node@v7`, `pytest-cov==7.1.0`, `reportlab==5.2.0`, `pypdfium2==5.16.1`, `gunicorn==27.0.1`, and `python:3.15-slim-bookworm` (`3.15.3` in CI).
 - Local machine has Python 3.14.7 without `soffice`, `tesseract`, `gs`, or a running Docker daemon; LibreOffice/Tesseract/Docker integration tests run in GitHub Actions CI.
 - Live Render backend URL confirmed as `https://file-interconverter-api-v2.onrender.com` (`/health` and `/ready` verified `200`). Repository licensed under **AGPL-3.0** (`LICENSE`).
 

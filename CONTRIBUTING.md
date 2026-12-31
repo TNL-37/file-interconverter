@@ -4,7 +4,7 @@ Thank you for contributing to File Interconverter.
 
 ## Prerequisites
 
-- Python `3.11+` (`backend/Dockerfile` and CI run `3.11`)
+- Python `3.11+` (`backend/Dockerfile` and CI run `3.15`)
 - Node.js `20+` and `npm`
 - Optional for local integration tests: Docker (bundles LibreOffice, Tesseract OCR, and `fonts-lohit-deva`)
 
