@@ -90,7 +90,9 @@
 | C6 | Done | Pinned `backend/Dockerfile` base image to `python:3.11-slim-bookworm@sha256:239247b4474bd06f64928957080b8b3f0e6b889288c1d1c9cbe77ad489628254` (verified 2027-01-01) |
 | C7 | Planned | Dependency hygiene (`pypdfium2==4.30.1` yanked → check `5.16.1`, `pillow==13.0.0` CVE re-check) |
 | C8 | Done | Added exempt `GET /ready` probe checking enabled engines (`soffice`, `tesseract`, `pdf2docx`) without leaking paths/versions (`200 ready` / `503 degraded`) + unit tests (`test_readiness.py`) |
-| C9–C17 | Planned | Docs sync, license (A13), coverage (`office.py` started in C12), FE audit/UX, security/CI/release polish |
+| C9–C15 | Planned | Docs sync, license (A13), `text.py` coverage (C12), FE audit/UX, security hardening |
+| C16 | Done | Added `docker compose config -q` to `ci.yml` and expanded `test_integration_live.py` with `/ready` and B3–B10 container checks |
+| C17 | Planned | Release cleanup, README screenshots, and v1.0.0 checklist |
 
 ## 5. Known Constraints & Open Questions
 

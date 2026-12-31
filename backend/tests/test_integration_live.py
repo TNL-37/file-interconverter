@@ -103,6 +103,14 @@ def test_live_health_and_formats():
     assert json.loads(raw.decode("utf-8")) == {"status": "ok"}
     assert headers.get("x-request-id")
 
+    r_status, r_headers, r_raw = _request("GET", f"{base_url}/ready")
+    assert r_status == 200
+    assert json.loads(r_raw.decode("utf-8")) == {
+        "status": "ready",
+        "checks": {"libreoffice": True, "ocr": True, "pdf2docx": True},
+    }
+    assert r_headers.get("x-request-id")
+
     f_status, _, f_raw = _request("GET", f"{base_url}/formats")
     assert f_status == 200
     payload = json.loads(f_raw.decode("utf-8"))
@@ -291,3 +299,101 @@ def test_live_mode_and_pdf_password():
     )
     assert ok_status == 200
     assert "Unlocked In Docker" in ok_raw.decode("utf-8")
+
+
+def _make_two_page_pdf_with_metadata() -> bytes:
+    buf = BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, "Page One Alpha")
+    c.showPage()
+    c.drawString(72, 720, "Page Two Beta")
+    c.save()
+    writer = PdfWriter()
+    writer.append(PdfReader(BytesIO(buf.getvalue())))
+    writer.add_metadata({"/Author": "CI Secret Author", "/Title": "CI Secret Title"})
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_live_b3_to_b10_options():
+    base_url = _require_live_url()
+
+    # B3 (page_range) + B6 (output_name) + B8 (strip_metadata) + B10 (rotate)
+    pdf_bytes = _make_two_page_pdf_with_metadata()
+    pdf_body, pdf_ct = _encode_multipart(
+        [
+            ("target_format", "pdf"),
+            ("page_range", "2"),
+            ("strip_metadata", "true"),
+            ("rotate", "90"),
+            ("output_name", "ci_custom_report"),
+        ],
+        [("file", "multi.pdf", pdf_bytes)],
+    )
+    pdf_status, pdf_headers, pdf_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=pdf_body,
+        headers={"Content-Type": pdf_ct},
+    )
+    assert pdf_status == 200
+    assert "ci_custom_report.pdf" in pdf_headers.get("content-disposition", "")
+    reader = PdfReader(BytesIO(pdf_raw))
+    assert len(reader.pages) == 1
+    assert "Page Two Beta" in (reader.pages[0].extract_text() or "")
+    assert reader.pages[0].rotation == 90
+    meta = reader.metadata
+    assert meta is None or meta.get("/Author") is None
+
+    # B4 (quality) + B6 (output_name) + B9 (max_dim)
+    img_buf = BytesIO()
+    Image.new("RGB", (800, 400), (20, 120, 210)).save(img_buf, format="PNG")
+    img_body, img_ct = _encode_multipart(
+        [
+            ("target_format", "jpeg"),
+            ("max_dim", "400"),
+            ("quality", "70"),
+            ("output_name", "resized_pic"),
+        ],
+        [("file", "wide.png", img_buf.getvalue())],
+    )
+    img_status, img_headers, img_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=img_body,
+        headers={"Content-Type": img_ct},
+    )
+    assert img_status == 200
+    assert "resized_pic.jpeg" in img_headers.get("content-disposition", "")
+    with Image.open(BytesIO(img_raw)) as out_img:
+        assert out_img.size == (400, 200)
+
+    # B7 (ocr_lang allowlist — valid + rejected)
+    ocr_body, ocr_ct = _encode_multipart(
+        [("target_format", "txt"), ("ocr_lang", "eng")],
+        [("file", "scan_eng.png", _make_ocr_png("HELLO OCR"))],
+    )
+    ocr_status, _, ocr_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=ocr_body,
+        headers={"Content-Type": ocr_ct},
+    )
+    assert ocr_status == 200
+    assert "HELLO" in ocr_raw.decode("utf-8").upper()
+
+    bad_ocr_body, bad_ocr_ct = _encode_multipart(
+        [("target_format", "txt"), ("ocr_lang", "invalid_lang")],
+        [("file", "scan_eng.png", _make_ocr_png("HELLO OCR"))],
+    )
+    bad_ocr_status, _, bad_ocr_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=bad_ocr_body,
+        headers={"Content-Type": bad_ocr_ct},
+    )
+    assert bad_ocr_status == 400
+    assert (
+        json.loads(bad_ocr_raw.decode("utf-8"))["error"]["code"] == "VALIDATION_ERROR"
+    )

@@ -126,6 +126,9 @@ jobs:
           pip install -r backend/requirements.txt
           pip install -r backend/requirements-dev.txt
 
+      - name: Validate docker-compose.yml syntax
+        run: docker compose config -q
+
       - name: Build Docker image
         run: docker build -t file-interconverter-api:ci ./backend
 
