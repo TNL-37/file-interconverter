@@ -56,7 +56,7 @@
 | Task | Current Status | Findings in Baseline Repo |
 | :--- | :--- | :--- |
 | A7 | Done (`19421a8`) | `converters/` package, `config.py`, `GET /formats`, `ConverterSpec` metadata, filename sanitization, 47 passing / 8 skipped regression & format tests |
-| A1 | Done (`3e4e214`) | `frontend/index.html` loads `config.js` before `app.js`; `app.js` reads only `window.APP_CONFIG.API_BASE_URL`, checks `/health` on load; Vercel setup in `README.md` (TODO: confirm live Render URL) |
+| A1 | Done (`3e4e214`) | `frontend/index.html` loads `config.js` before `app.js`; `app.js` reads only `window.APP_CONFIG.API_BASE_URL`, checks `/health` on load; Vercel setup in `README.md` (live Render URL verified: `https://file-interconverter-api-v2.onrender.com`) |
 | A2 | Done (`d424f63`) | `validate_zip_archive` + raw header null-byte guard in `validators.py` (entry count, declared & streamed size, ratio >=64 KB, traversal, symlinks, encrypted entries, nested archives) with `code=ZIP_BOMB`; 17 unit/API tests |
 | A3 | Done (`9a4ae9b`) | `backend/rate_limit.py` adds `ProxyFix` (`TRUSTED_PROXY_COUNT`), right-indexed `X-Forwarded-For` IP derivation, `RATELIMIT_STORAGE_URI` memory-storage startup warning, exempt `/health`, JSON 429 + `Retry-After`; 13 unit/API tests |
 | A4 | Done (`1f7acc3`) | Global `BATCH_BUDGET_SEC`/`MERGE_BUDGET_SEC` deadlines, `MAX_BATCH_TOTAL_MB` (50 MB), per-file `/convert-batch` `try/except` + `manifest.json`, `backend/gunicorn.conf.py`, LibreOffice semaphore returning `503` + `Retry-After` (custom `after_request` avoids Flask-Limiter overwriting `Retry-After`); 7 tests |
@@ -78,7 +78,7 @@
 ## 5. Known Constraints & Open Questions
 
 - Local machine has Python 3.14.7 without `soffice`, `tesseract`, `gs`, or a running Docker daemon; LibreOffice/Tesseract/Docker integration tests must run in Docker or CI until Docker Desktop is started.
-- Need user confirmation on live Render backend URL (`api` vs `api-v2`) in **A1** and license choice (considering PyMuPDF `AGPL-3.0`) in **A13**.
+- Live Render backend URL confirmed as `https://file-interconverter-api-v2.onrender.com` (2026-12-31). Need user confirmation on license choice (considering PyMuPDF `AGPL-3.0`) in **A13**.
 
 ## 6. Error Code Catalog (A6)
 

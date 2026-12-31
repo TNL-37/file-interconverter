@@ -151,7 +151,7 @@ The frontend reads the backend URL exclusively from `frontend/config.js` (`windo
 3. Ensure `ALLOWED_ORIGINS` on Render includes the deployed Vercel origin. `backend/app.py` exposes `Content-Disposition`, `X-Request-ID`, `Retry-After`, and `X-RateLimit-*` via CORS `expose_headers`.
 4. `frontend/vercel.json` enforces strict security headers and CSP (`connect-src 'self' https://*.onrender.com`). Update `connect-src` if you host the backend on a custom domain outside `*.onrender.com`.
 
-> **TODO:** Confirm whether `https://file-interconverter-api.onrender.com` or `https://file-interconverter-api-v2.onrender.com` (or another URL) is the live Render backend URL.
+> **Live backend:** `https://file-interconverter-api-v2.onrender.com` (verified 2026-12-31).
 
 ## Privacy & Security Notes
 

@@ -1,6 +1,7 @@
 """Static checks ensuring frontend reads the API URL solely from config.js."""
 
 from pathlib import Path
+import re
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIR = REPO_ROOT / "frontend"
@@ -19,7 +20,12 @@ def test_config_defines_app_config_api_base_url():
     config_js = (FRONTEND_DIR / "config.js").read_text(encoding="utf-8")
     assert "window.APP_CONFIG" in config_js
     assert "API_BASE_URL" in config_js
-    assert "TODO" in config_js
+    assert "TODO" not in config_js
+    match = re.search(r'API_BASE_URL:\s*"([^"]+)"', config_js)
+    assert match is not None, "API_BASE_URL must be a string literal"
+    url = match.group(1)
+    assert url == "https://file-interconverter-api-v2.onrender.com"
+    assert not url.endswith("/")
 
 
 def test_app_js_uses_only_config_js_and_no_hardcoded_url():
