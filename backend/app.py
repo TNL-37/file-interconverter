@@ -17,6 +17,7 @@ from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from config import settings
+from converters.pdf import strip_pdf_metadata
 from converters import (
     ConversionTimeoutError,
     ServiceBusyError,
@@ -27,6 +28,7 @@ from converters import (
     select_pdf_pages,
     validate_conversion_mode,
     validate_image_quality,
+    validate_max_dim,
     validate_ocr_lang,
     validate_page_range_syntax,
 )
@@ -281,6 +283,13 @@ def _read_bounded_bytes(file_storage: FileStorage, max_bytes: int) -> bytes:
     return file_storage.read(max_bytes + 1)
 
 
+def _parse_bool_flag(raw: str | None) -> bool:
+    """Parse an optional boolean form flag ('true', '1', 'yes', 'on')."""
+    if raw is None:
+        return False
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 def _parse_and_validate_upload(
     file_storage: FileStorage,
     pre_read_bytes: bytes | None = None,
@@ -435,6 +444,8 @@ def convert() -> Response | tuple[Response, int]:
         mode = validate_conversion_mode(request.form.get("mode"))
         quality = validate_image_quality(request.form.get("quality"))
         ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
+        max_dim = validate_max_dim(request.form.get("max_dim"))
+        strip_metadata = _parse_bool_flag(request.form.get("strip_metadata"))
         custom_output = request.form.get("output_name")
         _set_log_ctx(mode=mode, quality=quality, ocr_lang=ocr_lang)
         page_range = validate_page_range_syntax(request.form.get("page_range"))
@@ -458,7 +469,10 @@ def convert() -> Response | tuple[Response, int]:
             mode=mode,
             quality=quality,
             ocr_lang=ocr_lang,
+            max_dim=max_dim,
         )
+        if target == "pdf" and strip_metadata:
+            data = strip_pdf_metadata(data)
         download_name = apply_custom_output_name(download_name, custom_output)
         download_name = apply_custom_output_name(download_name, custom_output)
         return build_response(data, download_name, mimetype)
@@ -499,6 +513,8 @@ def convert_batch() -> Response | tuple[Response, int]:
         mode = validate_conversion_mode(request.form.get("mode"))
         quality = validate_image_quality(request.form.get("quality"))
         ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
+        max_dim = validate_max_dim(request.form.get("max_dim"))
+        strip_metadata = _parse_bool_flag(request.form.get("strip_metadata"))
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
@@ -572,7 +588,10 @@ def convert_batch() -> Response | tuple[Response, int]:
                     mode=mode,
                     quality=quality,
                     ocr_lang=ocr_lang,
+                    max_dim=max_dim,
                 )
+                if target == "pdf" and strip_metadata:
+                    data = strip_pdf_metadata(data)
                 safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
                 if safe_out in used_names:
                     if "." in safe_out:
@@ -684,6 +703,8 @@ def merge() -> Response | tuple[Response, int]:
         mode = validate_conversion_mode(request.form.get("mode"))
         quality = validate_image_quality(request.form.get("quality"))
         ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
+        max_dim = validate_max_dim(request.form.get("max_dim"))
+        strip_metadata = _parse_bool_flag(request.form.get("strip_metadata"))
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
@@ -725,8 +746,15 @@ def merge() -> Response | tuple[Response, int]:
             merge_source = next(iter(sources)) if len(sources) == 1 else "mixed"
             _set_log_ctx(source_format=merge_source)
             data, download_name, mimetype = merge_files(
-                validated, target, mode=mode, quality=quality, ocr_lang=ocr_lang
+                validated,
+                target,
+                mode=mode,
+                quality=quality,
+                ocr_lang=ocr_lang,
+                max_dim=max_dim,
             )
+        if target == "pdf" and strip_metadata:
+            data = strip_pdf_metadata(data)
         download_name = apply_custom_output_name(download_name, custom_output)
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:

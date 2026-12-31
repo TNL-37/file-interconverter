@@ -26,9 +26,11 @@ from converters.options import (
     MERGE_WARNINGS,
     conversion_mode,
     effective_render_scale,
+    get_image_max_dim_payload,
     get_image_quality_payload,
     get_modes_payload,
     get_ocr_languages_payload,
+    image_max_dim,
     image_quality,
     ocr_language,
 )
@@ -356,12 +358,18 @@ def convert_file(
     mode: str = "standard",
     quality: int | None = None,
     ocr_lang: str = "eng",
+    max_dim: int | None = None,
 ) -> tuple[bytes, str, str]:
     """Convert a single validated file using the registered dispatch table."""
     spec = DISPATCH_TABLE.get((source, target))
     if spec is None:
         raise ValidationError(f"Conversion from {source} to {target} is not supported.")
-    with conversion_mode(mode), image_quality(quality), ocr_language(ocr_lang):
+    with (
+        conversion_mode(mode),
+        image_quality(quality),
+        ocr_language(ocr_lang),
+        image_max_dim(max_dim),
+    ):
         return spec.run(file_bytes, base_name, target)
 
 
@@ -372,9 +380,15 @@ def merge_files(
     mode: str = "standard",
     quality: int | None = None,
     ocr_lang: str = "eng",
+    max_dim: int | None = None,
 ) -> tuple[bytes, str, str]:
     """Merge multiple validated files (even across formats) into one output."""
-    with conversion_mode(mode), image_quality(quality), ocr_language(ocr_lang):
+    with (
+        conversion_mode(mode),
+        image_quality(quality),
+        ocr_language(ocr_lang),
+        image_max_dim(max_dim),
+    ):
         return _merge_files_impl(items, target)
 
 
@@ -445,6 +459,7 @@ def get_formats_payload() -> dict[str, Any]:
         ],
         "modes": get_modes_payload(),
         "image_quality": get_image_quality_payload(),
+        "image_max_dim": get_image_max_dim_payload(),
         "ocr_languages": get_ocr_languages_payload(),
         "merge_warnings": dict(MERGE_WARNINGS),
         "limits": settings.public_limits(),
@@ -454,5 +469,7 @@ def get_formats_payload() -> dict[str, Any]:
             "jpeg_quality": True,
             "ocr_lang": True,
             "output_name": True,
+            "strip_metadata": True,
+            "image_resize": True,
         },
     }

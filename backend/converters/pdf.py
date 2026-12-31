@@ -76,3 +76,15 @@ def append_pdf_pages(writer: PdfWriter, pdf_bytes: bytes, current_pages: int) ->
     for page in reader.pages:
         writer.add_page(page)
     return new_total
+
+
+def strip_pdf_metadata(pdf_bytes: bytes) -> bytes:
+    """Return a copy of pdf_bytes with document info metadata removed."""
+    reader = PdfReader(BytesIO(pdf_bytes))
+    writer = PdfWriter()
+    for page in reader.pages:
+        writer.add_page(page)
+    writer.add_metadata({})
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()

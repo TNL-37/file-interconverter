@@ -14,6 +14,8 @@ from pypdf import PdfReader, PdfWriter
 from validators import ValidationError
 
 MIN_IMAGE_QUALITY = 10
+MIN_IMAGE_MAX_DIM = 100
+MAX_IMAGE_MAX_DIM = 4096
 MAX_IMAGE_QUALITY = 100
 DEFAULT_IMAGE_QUALITY = 85
 MODE_JPEG_QUALITY: dict[str, int] = {
@@ -84,6 +86,9 @@ _active_quality: ContextVar[int | None] = ContextVar(
 )
 _active_ocr_lang: ContextVar[str] = ContextVar(
     "active_ocr_lang", default=DEFAULT_OCR_LANG
+)
+_active_max_dim: ContextVar[int | None] = ContextVar(
+    "active_image_max_dim", default=None
 )
 
 
@@ -303,3 +308,46 @@ def get_ocr_lang() -> str:
 def get_ocr_languages_payload() -> list[dict[str, str]]:
     """Return public OCR language options for GET /formats."""
     return [dict(item) for item in ALLOWED_OCR_LANGS]
+
+
+def validate_max_dim(raw: str | None) -> int | None:
+    """Validate an optional max pixel dimension (100..4096) for image outputs."""
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    if not re.fullmatch(r"\d+", cleaned):
+        raise ValidationError(
+            f"max_dim must be an integer between {MIN_IMAGE_MAX_DIM} and {MAX_IMAGE_MAX_DIM}.",
+            code="VALIDATION_ERROR",
+        )
+    value = int(cleaned)
+    if value < MIN_IMAGE_MAX_DIM or value > MAX_IMAGE_MAX_DIM:
+        raise ValidationError(
+            f"max_dim must be an integer between {MIN_IMAGE_MAX_DIM} and {MAX_IMAGE_MAX_DIM}.",
+            code="VALIDATION_ERROR",
+        )
+    return value
+
+
+@contextmanager
+def image_max_dim(max_dim: int | None) -> Iterator[int | None]:
+    """Bind an optional validated max pixel dimension to the request context."""
+    validated = validate_max_dim(str(max_dim)) if max_dim is not None else None
+    token = _active_max_dim.set(validated)
+    try:
+        yield validated
+    finally:
+        _active_max_dim.reset(token)
+
+
+def get_image_max_dim() -> int | None:
+    """Return the active max pixel dimension override, if any."""
+    return _active_max_dim.get()
+
+
+def get_image_max_dim_payload() -> dict[str, int]:
+    """Return public max_dim bounds for GET /formats."""
+    return {
+        "min": MIN_IMAGE_MAX_DIM,
+        "max": MAX_IMAGE_MAX_DIM,
+    }

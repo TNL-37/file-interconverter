@@ -77,7 +77,9 @@
 | B5 | Done | Accessible Move Up / Move Down queue reordering buttons in Merge/Batch modes (keyboard-safe, `aria-label`, disabled at bounds/busy), plus `rate_limit.py` unit test expansion above 90% coverage |
 | B6 | Done | Custom output filename (`output_name`) across `/convert`, `/convert-batch`, and `/merge` with strict stem sanitization and server-enforced extension preservation (`features.output_name` in `/formats`), unit/API tests |
 | B7 | Done | Allowlisted OCR language selection (`ocr_lang`) via `ContextVar` in `converters/options.py` propagated to `pytesseract.image_to_string(lang=...)`, `ocr_languages` + `features.ocr_lang` in `/formats`, unit/API tests |
-| B8–B11 | Missing | Not present in baseline |
+| B8 | Done | Optional PDF metadata stripping (`strip_metadata=true`) via `strip_pdf_metadata()` in `converters/pdf.py` across `/convert`, `/convert-batch`, and `/merge` (`features.strip_metadata` in `/formats`), unit/API tests |
+| B9 | Done | Optional proportional image resize (`max_dim` 100–4096 px) via `ContextVar` in `converters/options.py` applied with `Image.Resampling.LANCZOS` in `converters/image.py` (`image_max_dim` + `features.image_resize` in `/formats`), unit/API tests |
+| B10–B11 | Missing | Not present in baseline |
 | B12 | Done (`da61351`) | Thread-safe font registration with `threading.Lock` and candidate-keyed positive/negative caching (`_FONT_CACHE`, `reset_font_cache()`) in `backend/converters/text.py` + concurrency unit tests |
 | C1–C17 | Missing | Not present in baseline |
 

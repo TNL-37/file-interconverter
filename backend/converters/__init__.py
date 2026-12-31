@@ -16,6 +16,8 @@ from converters.options import (
     image_quality,
     validate_image_quality,
     ocr_language,
+    image_max_dim,
+    validate_max_dim,
     validate_ocr_lang,
     validate_page_range_syntax,
 )
@@ -48,6 +50,8 @@ __all__ = [
     "image_quality",
     "validate_image_quality",
     "ocr_language",
+    "image_max_dim",
+    "validate_max_dim",
     "validate_ocr_lang",
     "validate_page_range_syntax",
 ]

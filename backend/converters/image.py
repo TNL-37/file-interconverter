@@ -7,7 +7,7 @@ import zipfile
 
 from PIL import Image, ImageOps
 
-from converters.options import effective_jpeg_quality
+from converters.options import effective_jpeg_quality, get_image_max_dim
 from validators import ValidationError
 
 MIME_PNG = "image/png"
@@ -16,12 +16,28 @@ MIME_PDF = "application/pdf"
 WHITE_RGB = (255, 255, 255)
 
 
+def _maybe_resize_image(img: Image.Image) -> Image.Image:
+    """Proportionally downscale an image when a request-scoped max_dim is active."""
+    max_dim = get_image_max_dim()
+    if max_dim is None:
+        return img
+    w, h = img.size
+    if w <= max_dim and h <= max_dim:
+        return img
+    resized = img.copy()
+    resized.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+    return resized
+
+
 def _save_image(img: Image.Image, buf: BytesIO, fmt: str) -> None:
-    """Encode an image using mode- or request-scoped JPEG quality."""
+    """Encode an image using request-scoped resize and JPEG quality options."""
+    target_img = _maybe_resize_image(img)
     if fmt == "JPEG":
-        img.save(buf, format="JPEG", quality=effective_jpeg_quality(), optimize=True)
+        target_img.save(
+            buf, format="JPEG", quality=effective_jpeg_quality(), optimize=True
+        )
     else:
-        img.save(buf, format=fmt)
+        target_img.save(buf, format=fmt)
 
 
 def apply_exif_orientation(img: Image.Image) -> Image.Image:
