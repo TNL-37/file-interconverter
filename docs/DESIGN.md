@@ -56,8 +56,8 @@
 | Task | Current Status | Findings in Baseline Repo |
 | :--- | :--- | :--- |
 | A7 | Done (`19421a8`) | `converters/` package, `config.py`, `GET /formats`, `ConverterSpec` metadata, filename sanitization, 47 passing / 8 skipped regression & format tests |
-| A1 | Done | `frontend/index.html` loads `config.js` before `app.js`; `app.js` reads only `window.APP_CONFIG.API_BASE_URL` (no hardcoded fallback), checks `/health` on load with friendly unreachable status; Vercel setup documented in `README.md` (TODO: confirm live Render URL) |
-| A2 | Missing | `validators.py` checks zip magic & `word/`/`ppt/` prefix only; no entry cap, uncompressed cap, ratio cap, nested archive check, or path-traversal check |
+| A1 | Done (`3e4e214`) | `frontend/index.html` loads `config.js` before `app.js`; `app.js` reads only `window.APP_CONFIG.API_BASE_URL`, checks `/health` on load; Vercel setup in `README.md` (TODO: confirm live Render URL) |
+| A2 | Done | `validate_zip_archive` in `validators.py` enforces entry count, total uncompressed bytes (declared + streamed), compression ratio (>=64 KB), path traversal, symlinks, encrypted entries, and nested archives (by extension & magic bytes) with `code=ZIP_BOMB`; 17 new unit/API tests |
 | A3 | Missing | `memory://` limiter with `get_remote_address`; no `ProxyFix`, `TRUSTED_PROXY_COUNT`, `RATELIMIT_STORAGE_URI`, startup warning, or `Retry-After` JSON 429 |
 | A4 | Missing (partial size cap) | `MAX_CONTENT_LENGTH` exists (`80 MB`); missing global deadline, per-file batch try/except + `manifest.json`, `gunicorn.conf.py`, LibreOffice semaphore |
 | A5 | Partial | Unique `-env:UserInstallation` and `TemporaryDirectory` exist; missing `--norestore --nolockcheck --nodefault`, process-group kill, `resource` limits, leak test |

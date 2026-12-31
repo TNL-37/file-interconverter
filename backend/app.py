@@ -143,7 +143,7 @@ def convert() -> Response | tuple[Response, int]:
         logger.info("convert %s->%s ok (%dms)", source, target, elapsed_ms)
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return jsonify({"error": str(exc), "code": exc.code}), 400
     except ConversionTimeoutError as exc:
         logger.warning("convert timeout: %s", exc)
         return jsonify({"error": str(exc)}), 504
@@ -192,7 +192,7 @@ def convert_batch() -> Response | tuple[Response, int]:
             zip_buf.getvalue(), f"converted_{target}s.zip", "application/zip"
         )
     except ValidationError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return jsonify({"error": str(exc), "code": exc.code}), 400
     except ConversionTimeoutError as exc:
         logger.warning("convert-batch timeout: %s", exc)
         return jsonify({"error": str(exc)}), 504
@@ -229,7 +229,7 @@ def merge() -> Response | tuple[Response, int]:
         logger.info("merge (%d files -> %s) ok (%dms)", len(files), target, elapsed_ms)
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return jsonify({"error": str(exc), "code": exc.code}), 400
     except ConversionTimeoutError as exc:
         logger.warning("merge timeout: %s", exc)
         return jsonify({"error": str(exc)}), 504
