@@ -12,8 +12,9 @@ import zipfile
 
 from docx import Document
 from PIL import Image, ImageDraw, ImageFont
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 import pytest
+from reportlab.pdfgen import canvas
 
 pytestmark = pytest.mark.integration
 
@@ -106,6 +107,13 @@ def test_live_health_and_formats():
     assert f_status == 200
     payload = json.loads(f_raw.decode("utf-8"))
     assert len(payload["matrix"]) == 36
+    assert [m["id"] for m in payload["modes"]] == [
+        "standard",
+        "ocr",
+        "high_quality",
+        "fast",
+    ]
+    assert set(payload["merge_warnings"]) == {"txt", "docx", "pptx"}
 
 
 def test_live_ocr_extracts_text():
@@ -188,3 +196,98 @@ def test_live_error_envelope_and_request_id():
     payload = json.loads(raw.decode("utf-8"))
     assert payload["error"]["code"] == "CONTENT_MISMATCH"
     assert payload["error"]["message"]
+
+
+def _make_encrypted_pdf(text: str, password: str) -> bytes:
+    buf = BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, text)
+    c.save()
+    writer = PdfWriter()
+    writer.append(PdfReader(BytesIO(buf.getvalue())))
+    writer.encrypt(password, algorithm="RC4-128")
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_live_mode_and_pdf_password():
+    base_url = _require_live_url()
+    pdf_buf = BytesIO()
+    c = canvas.Canvas(pdf_buf)
+    c.drawString(72, 720, "Live Mode Check")
+    c.save()
+    plain_pdf = pdf_buf.getvalue()
+
+    bad_body, bad_ct = _encode_multipart(
+        [("target_format", "png"), ("mode", "invalid_mode")],
+        [("file", "mode.pdf", plain_pdf)],
+    )
+    bad_status, _, bad_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=bad_body,
+        headers={"Content-Type": bad_ct},
+    )
+    assert bad_status == 400
+    assert json.loads(bad_raw.decode("utf-8"))["error"]["code"] == "VALIDATION_ERROR"
+
+    fast_body, fast_ct = _encode_multipart(
+        [("target_format", "png"), ("mode", "fast")],
+        [("file", "mode.pdf", plain_pdf)],
+    )
+    fast_status, _, fast_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=fast_body,
+        headers={"Content-Type": fast_ct},
+    )
+    assert fast_status == 200
+    assert fast_raw.startswith(bytes.fromhex("89504e470d0a1a0a"))
+
+    secret = "DockerSecret42"
+    locked_pdf = _make_encrypted_pdf("Unlocked In Docker", secret)
+
+    no_pw_body, no_pw_ct = _encode_multipart(
+        [("target_format", "txt")],
+        [("file", "locked.pdf", locked_pdf)],
+    )
+    no_pw_status, _, no_pw_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=no_pw_body,
+        headers={"Content-Type": no_pw_ct},
+    )
+    assert no_pw_status == 400
+    assert (
+        json.loads(no_pw_raw.decode("utf-8"))["error"]["code"]
+        == "PDF_PASSWORD_REQUIRED"
+    )
+
+    wrong_body, wrong_ct = _encode_multipart(
+        [("target_format", "txt"), ("password", "WrongPass99")],
+        [("file", "locked.pdf", locked_pdf)],
+    )
+    wrong_status, _, wrong_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=wrong_body,
+        headers={"Content-Type": wrong_ct},
+    )
+    assert wrong_status == 400
+    assert (
+        json.loads(wrong_raw.decode("utf-8"))["error"]["code"] == "PDF_PASSWORD_INVALID"
+    )
+
+    ok_body, ok_ct = _encode_multipart(
+        [("target_format", "txt"), ("password", secret)],
+        [("file", "locked.pdf", locked_pdf)],
+    )
+    ok_status, _, ok_raw = _request(
+        "POST",
+        f"{base_url}/convert",
+        body=ok_body,
+        headers={"Content-Type": ok_ct},
+    )
+    assert ok_status == 200
+    assert "Unlocked In Docker" in ok_raw.decode("utf-8")

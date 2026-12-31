@@ -37,7 +37,7 @@ For audit history and design details, see [`docs/DESIGN.md`](docs/DESIGN.md).
 ## Features
 
 - **Single, Batch & Merge Modes:** Convert 1 file, batch 1–5 files into a ZIP containing `manifest.json`, or merge 2–5 files across formats into one output.
-- **Full-Screen Workspace UI:** Responsive 3-column layout with persisted Dark/Light toggle, inline SVG emblem (`frontend/favicon.svg`), live `/health` warm-up backoff, `/formats`-driven matrix and warnings, XHR upload progress, `503` auto-retry (`Retry-After`), session-only download history, and pure-JS `manifest.json` inspection.
+- **Full-Screen Workspace UI:** Responsive 3-column layout with persisted Dark/Light toggle, inline SVG emblem (`frontend/favicon.svg`), live `/health` warm-up backoff, `/formats`-driven matrix and warnings, XHR upload progress, `503` auto-retry (`Retry-After`), session-only download history, and pure-JS `manifest.json` inspection, server-driven conversion mode selector (`standard`/`ocr`/`high_quality`/`fast`), and contextual encrypted-PDF password input (show/hide toggle, cleared on success or queue clear, never logged).
 - **Hardened Conversion Pipeline:** Magic-byte validation, OOXML zip-bomb checks (`ZIP_BOMB`), EXIF orientation normalization, alpha-to-white flattening for `JPEG`/`PDF`, DOCX headers/footers/text boxes/list markers, PPTX grouped shapes/speaker notes, metric-based PDF wrapping with Devanagari font fallback (`fonts-lohit-deva`), and isolated headless LibreOffice runs with process-group termination and POSIX `rlimit` caps.
 - **Observability & Security:** Structured JSON logs (`X-Request-ID`, coarsened size buckets, `url_rule` routes, `error_type`-only failures), proxy-aware rate limiting, API security headers, strict `frontend/vercel.json` CSP (`default-src 'self'`, no `'unsafe-inline'`), and CI-enforced Ruff, ESLint, Prettier, `pip-audit`, pytest coverage (`>=80%`), Playwright E2E, and live Docker integration tests.
 
@@ -46,10 +46,10 @@ For audit history and design details, see [`docs/DESIGN.md`](docs/DESIGN.md).
 | Method | Path | Rate Limit Env | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Exempt | Liveness check (`{"status": "ok"}`) |
-| `GET` | `/formats` | `RATELIMIT_FORMATS` | Conversion matrix, lossy notes, public limits, feature flags |
-| `POST` | `/convert` | `RATELIMIT_CONVERT` | Single-file conversion (`file`, `target_format`) |
-| `POST` | `/convert-batch` | `RATELIMIT_BATCH` | Batch conversion (`files`, `target_format`) returning ZIP + `manifest.json` |
-| `POST` | `/merge` | `RATELIMIT_MERGE` | Cross-format merge (`files`, `target_format`, 2–`MAX_BATCH_FILES` files) |
+| `GET` | `/formats` | `RATELIMIT_FORMATS` | Conversion matrix, lossy notes, `modes`, `merge_warnings`, public limits, feature flags |
+| `POST` | `/convert` | `RATELIMIT_CONVERT` | Single-file conversion (`file`, `target_format`, optional `mode`, optional `password`) |
+| `POST` | `/convert-batch` | `RATELIMIT_BATCH` | Batch conversion (`files`, `target_format`, optional `mode`, optional `password`) returning ZIP + `manifest.json` |
+| `POST` | `/merge` | `RATELIMIT_MERGE` | Cross-format merge (`files`, `target_format`, 2–`MAX_BATCH_FILES` files, optional `mode`, optional `password`) |
 
 ## Conversion Matrix (36 Routes)
 
@@ -84,7 +84,7 @@ Errors return `{"error": {"code": "...", "message": "..."}}` without raw excepti
 | `CONTENT_MISMATCH` | `400` | Magic bytes/structure mismatch declared extension or corrupt input |
 | `ZIP_BOMB` | `400` | OOXML archive failed entry, size, ratio, traversal, symlink, encryption, or nested-archive checks |
 | `PDF_PASSWORD_REQUIRED` | `400` | Encrypted PDF uploaded without a password |
-| `PDF_PASSWORD_INVALID` | `400` | Supplied PDF password failed decryption |
+| `PDF_PASSWORD_INVALID` | `400` | Supplied PDF password failed decryption or exceeded 1024 chars |
 | `TOO_MANY_PAGES` | `400` | PDF or merged output exceeds `MAX_PDF_PAGES` |
 | `FILE_TOO_LARGE` | `413` | Single file or combined batch/merge upload exceeds byte cap |
 | `NOT_FOUND` | `404` | Route does not exist |
