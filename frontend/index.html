@@ -495,6 +495,21 @@
                   />
                 </div>
 
+                <div id="imageQualityRow" class="quality-row hidden">
+                  <label class="dock-label" for="imageQualityInput">JPEG Quality:</label>
+                  <input
+                    id="imageQualityInput"
+                    class="quality-slider"
+                    type="range"
+                    min="10"
+                    max="100"
+                    step="5"
+                    value="85"
+                    aria-label="JPEG output quality"
+                  />
+                  <span id="imageQualityValue" class="quality-value">85%</span>
+                </div>
+
                 <label class="merge-option">
                   <input id="mergeToggle" type="checkbox" />
                   <span>Merge queued files into a single output</span>

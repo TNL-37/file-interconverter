@@ -37,6 +37,8 @@ let matrixFilter = "all";
 let activeNav = "single";
 let mode = "single";
 let conversionMode = "standard";
+let qualityBounds = { min: 10, max: 100, default: 85 };
+let qualityDirty = false;
 let targetFormat = "pdf";
 let selectedFiles = [];
 let activeJob = null;
@@ -77,6 +79,9 @@ const pdfPasswordInput = document.getElementById("pdfPasswordInput");
 const togglePasswordBtn = document.getElementById("togglePasswordBtn");
 const pageRangeRow = document.getElementById("pageRangeRow");
 const pageRangeInput = document.getElementById("pageRangeInput");
+const imageQualityRow = document.getElementById("imageQualityRow");
+const imageQualityInput = document.getElementById("imageQualityInput");
+const imageQualityValue = document.getElementById("imageQualityValue");
 const mergeToggle = document.getElementById("mergeToggle");
 const retryBtn = document.getElementById("retryBtn");
 const convertBtn = document.getElementById("convertBtn");
@@ -178,6 +183,28 @@ function computeAllowedModes() {
   return Array.from(allowed);
 }
 
+function qualityPresetForMode(activeMode) {
+  if (activeMode === "fast") return Math.max(qualityBounds.min, 65);
+  if (activeMode === "high_quality") return Math.min(qualityBounds.max, 95);
+  return qualityBounds.default;
+}
+
+function syncQualityRow() {
+  const show = targetFormat === "jpeg";
+  imageQualityRow.classList.toggle("hidden", !show);
+  if (!show) {
+    qualityDirty = false;
+    return;
+  }
+  imageQualityInput.min = String(qualityBounds.min);
+  imageQualityInput.max = String(qualityBounds.max);
+  if (!qualityDirty) {
+    const preset = qualityPresetForMode(conversionMode);
+    imageQualityInput.value = String(preset);
+  }
+  imageQualityValue.textContent = `${imageQualityInput.value}%`;
+}
+
 function syncModeSelector() {
   const allowedModes = computeAllowedModes();
   conversionMode = renderModeOptions(
@@ -187,6 +214,7 @@ function syncModeSelector() {
     allowedModes,
     conversionMode
   );
+  syncQualityRow();
 }
 
 function switchNav(nav) {
@@ -380,6 +408,45 @@ function renderFiles() {
     routePill.textContent = `${ext.toUpperCase()} → ${targetFormat.toUpperCase()}`;
     li.appendChild(routePill);
 
+    const actions = document.createElement("div");
+    actions.className = "file-actions";
+
+    if (mode !== "single" && selectedFiles.length > 1) {
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "icon-btn";
+      upBtn.disabled = Boolean(activeJob) || index === 0;
+      upBtn.setAttribute("aria-label", `Move ${item.file.name} up`);
+      upBtn.appendChild(createSvgIcon("arrow-up"));
+      upBtn.addEventListener("click", () => {
+        if (index <= 0) return;
+        [selectedFiles[index - 1], selectedFiles[index]] = [
+          selectedFiles[index],
+          selectedFiles[index - 1],
+        ];
+        hideRetry();
+        renderFiles();
+      });
+      actions.appendChild(upBtn);
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "icon-btn";
+      downBtn.disabled = Boolean(activeJob) || index === selectedFiles.length - 1;
+      downBtn.setAttribute("aria-label", `Move ${item.file.name} down`);
+      downBtn.appendChild(createSvgIcon("arrow-down"));
+      downBtn.addEventListener("click", () => {
+        if (index >= selectedFiles.length - 1) return;
+        [selectedFiles[index], selectedFiles[index + 1]] = [
+          selectedFiles[index + 1],
+          selectedFiles[index],
+        ];
+        hideRetry();
+        renderFiles();
+      });
+      actions.appendChild(downBtn);
+    }
+
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
     removeBtn.className = "icon-btn danger";
@@ -391,7 +458,8 @@ function renderFiles() {
       hideRetry();
       renderFiles();
     });
-    li.appendChild(removeBtn);
+    actions.appendChild(removeBtn);
+    li.appendChild(actions);
 
     fileListEl.appendChild(li);
   });
@@ -533,6 +601,13 @@ async function fetchFormatsMetadata() {
   if (data.merge_warnings && typeof data.merge_warnings === "object") {
     mergeWarnings = data.merge_warnings;
   }
+  if (data.image_quality && typeof data.image_quality === "object") {
+    qualityBounds = {
+      min: Number(data.image_quality.min) || 10,
+      max: Number(data.image_quality.max) || 100,
+      default: Number(data.image_quality.default) || 85,
+    };
+  }
   if (data.limits && typeof data.limits === "object") {
     runtimeLimits = {
       maxFileSizeMb: Number(data.limits.max_file_size_mb) || runtimeLimits.maxFileSizeMb,
@@ -565,6 +640,9 @@ async function runConversion() {
   const formData = new FormData();
   formData.append("target_format", targetFormat);
   formData.append("mode", conversionMode);
+  if (targetFormat === "jpeg" && qualityDirty) {
+    formData.append("quality", imageQualityInput.value);
+  }
   if (hasQueuedPdf() && pdfPasswordInput.value) {
     formData.append("password", pdfPasswordInput.value);
   }
@@ -739,7 +817,13 @@ matrixFilterChips.forEach((chip) => {
 
 conversionModeSelect.addEventListener("change", () => {
   conversionMode = conversionModeSelect.value || "standard";
+  qualityDirty = false;
   syncModeSelector();
+});
+
+imageQualityInput.addEventListener("input", () => {
+  qualityDirty = true;
+  imageQualityValue.textContent = `${imageQualityInput.value}%`;
 });
 
 pageRangeInput.addEventListener("input", () => {

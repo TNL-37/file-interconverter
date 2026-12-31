@@ -26,6 +26,7 @@ from converters import (
     merge_files,
     select_pdf_pages,
     validate_conversion_mode,
+    validate_image_quality,
     validate_page_range_syntax,
 )
 from errors import error_response, resolve_error
@@ -98,6 +99,7 @@ _ALLOWED_CTX_KEYS = {
     "succeeded",
     "failed",
     "mode",
+    "quality",
 }
 
 
@@ -413,7 +415,8 @@ def convert() -> Response | tuple[Response, int]:
 
     try:
         mode = validate_conversion_mode(request.form.get("mode"))
-        _set_log_ctx(mode=mode)
+        quality = validate_image_quality(request.form.get("quality"))
+        _set_log_ctx(mode=mode, quality=quality)
         page_range = validate_page_range_syntax(request.form.get("page_range"))
         pdf_password = request.form.get("password") or None
         file_bytes, source, base_name = _parse_and_validate_upload(
@@ -428,7 +431,7 @@ def convert() -> Response | tuple[Response, int]:
                 )
             file_bytes = select_pdf_pages(file_bytes, page_range)
         data, download_name, mimetype = convert_file(
-            file_bytes, source, target, base_name, mode=mode
+            file_bytes, source, target, base_name, mode=mode, quality=quality
         )
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
@@ -466,6 +469,7 @@ def convert_batch() -> Response | tuple[Response, int]:
         return error_response("UNSUPPORTED_FORMAT", "Unsupported target format.")
     try:
         mode = validate_conversion_mode(request.form.get("mode"))
+        quality = validate_image_quality(request.form.get("quality"))
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
@@ -475,7 +479,9 @@ def convert_batch() -> Response | tuple[Response, int]:
             "VALIDATION_ERROR",
             "Page range selection is only supported for single PDF conversions.",
         )
-    _set_log_ctx(target_format=target, file_count=len(files), mode=mode)
+    _set_log_ctx(
+        target_format=target, file_count=len(files), mode=mode, quality=quality
+    )
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)
     _record_input_size(total_bytes)
@@ -525,7 +531,7 @@ def convert_batch() -> Response | tuple[Response, int]:
                 )
                 seen_sources.add(source)
                 data, out_name, _ = convert_file(
-                    file_bytes, source, target, base_name, mode=mode
+                    file_bytes, source, target, base_name, mode=mode, quality=quality
                 )
                 safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
                 if safe_out in used_names:
@@ -637,6 +643,7 @@ def merge() -> Response | tuple[Response, int]:
         return error_response("UNSUPPORTED_FORMAT", "Unsupported target format.")
     try:
         mode = validate_conversion_mode(request.form.get("mode"))
+        quality = validate_image_quality(request.form.get("quality"))
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
@@ -646,7 +653,9 @@ def merge() -> Response | tuple[Response, int]:
             "VALIDATION_ERROR",
             "Page range selection is only supported for single PDF conversions.",
         )
-    _set_log_ctx(target_format=target, file_count=len(files), mode=mode)
+    _set_log_ctx(
+        target_format=target, file_count=len(files), mode=mode, quality=quality
+    )
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)
     _record_input_size(total_bytes)
@@ -670,7 +679,9 @@ def merge() -> Response | tuple[Response, int]:
             sources = {src for _, src, _ in validated}
             merge_source = next(iter(sources)) if len(sources) == 1 else "mixed"
             _set_log_ctx(source_format=merge_source)
-            data, download_name, mimetype = merge_files(validated, target, mode=mode)
+            data, download_name, mimetype = merge_files(
+                validated, target, mode=mode, quality=quality
+            )
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
         _record_error_code(exc.code)

@@ -102,7 +102,14 @@ async function mockBaseEndpoints(page, { healthAttemptsBeforeOk = 1 } = {}) {
           max_pdf_pages: 30,
           max_image_pixels: 25000000,
         },
-        features: { ocr: true, libreoffice: true, pdf2docx: true },
+        image_quality: { min: 10, max: 100, default: 85 },
+        features: {
+          ocr: true,
+          libreoffice: true,
+          pdf2docx: true,
+          page_range: true,
+          jpeg_quality: true,
+        },
       }),
     });
   });
@@ -421,4 +428,72 @@ test("PDF page range selector shows only for single PDF and sends page_range", a
 
   await page.locator('.nav-tab[data-nav="batch"]').click();
   await expect(page.locator("#pageRangeRow")).toBeHidden();
+});
+
+test("JPEG quality slider sends quality and merge queue buttons reorder uploads", async ({
+  page,
+}) => {
+  await mockBaseEndpoints(page);
+  let convertBody = "";
+  let mergeBody = "";
+
+  await page.route("**/convert", async (route) => {
+    convertBody = (route.request().postDataBuffer() || Buffer.alloc(0)).toString("latin1");
+    await route.fulfill({
+      status: 200,
+      contentType: "image/jpeg",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition": 'attachment; filename="photo.jpeg"',
+      },
+      body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    });
+  });
+
+  await page.route("**/merge", async (route) => {
+    mergeBody = (route.request().postDataBuffer() || Buffer.alloc(0)).toString("latin1");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/pdf",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition": 'attachment; filename="merged.pdf"',
+      },
+      body: Buffer.from("%PDF-1.4\n%%EOF"),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+  await expect(page.locator("#imageQualityRow")).toBeHidden();
+
+  await page.locator('#targetFormatPills .pill-btn[data-target="jpeg"]').click();
+  await expect(page.locator("#imageQualityRow")).toBeVisible();
+  await page.locator("#imageQualityInput").fill("60");
+  await expect(page.locator("#imageQualityValue")).toHaveText("60%");
+
+  await page.setInputFiles("#fileInput", {
+    name: "sample.png",
+    mimeType: "image/png",
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  });
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("Downloaded photo.jpeg");
+  expect(convertBody).toContain('name="quality"');
+  expect(convertBody).toContain("60");
+
+  await page.locator('.nav-tab[data-nav="merge"]').click();
+  await page.locator('#targetFormatPills .pill-btn[data-target="pdf"]').click();
+  await expect(page.locator("#imageQualityRow")).toBeHidden();
+  await page.setInputFiles("#fileInput", [
+    { name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("one") },
+    { name: "second.txt", mimeType: "text/plain", buffer: Buffer.from("two") },
+  ]);
+  await page.getByRole("button", { name: "Move first.txt down" }).click();
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("Downloaded merged.pdf");
+  const idxSecond = mergeBody.indexOf("second.txt");
+  const idxFirst = mergeBody.indexOf("first.txt");
+  expect(idxSecond).toBeGreaterThan(-1);
+  expect(idxFirst).toBeGreaterThan(idxSecond);
 });

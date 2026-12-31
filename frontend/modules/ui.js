@@ -43,6 +43,12 @@ export function createSvgIcon(kind) {
     svg.appendChild(makeSvgEl("path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }));
     svg.appendChild(makeSvgEl("polyline", { points: "7 10 12 15 17 10" }));
     svg.appendChild(makeSvgEl("line", { x1: "12", y1: "15", x2: "12", y2: "3" }));
+  } else if (kind === "arrow-up") {
+    svg.appendChild(makeSvgEl("line", { x1: "12", y1: "19", x2: "12", y2: "5" }));
+    svg.appendChild(makeSvgEl("polyline", { points: "5 12 12 5 19 12" }));
+  } else if (kind === "arrow-down") {
+    svg.appendChild(makeSvgEl("line", { x1: "12", y1: "5", x2: "12", y2: "19" }));
+    svg.appendChild(makeSvgEl("polyline", { points: "19 12 12 19 5 12" }));
   } else {
     svg.appendChild(makeSvgEl("polyline", { points: "3 6 5 6 21 6" }));
     svg.appendChild(makeSvgEl("path", { d: "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" }));

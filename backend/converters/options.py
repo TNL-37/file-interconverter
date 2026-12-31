@@ -13,6 +13,15 @@ from pypdf import PdfReader, PdfWriter
 
 from validators import ValidationError
 
+MIN_IMAGE_QUALITY = 10
+MAX_IMAGE_QUALITY = 100
+DEFAULT_IMAGE_QUALITY = 85
+MODE_JPEG_QUALITY: dict[str, int] = {
+    "fast": 65,
+    "standard": 85,
+    "ocr": 85,
+    "high_quality": 95,
+}
 MAX_PAGE_RANGE_LENGTH = 128
 MAX_PAGE_RANGE_TOKENS = 50
 _PAGE_RANGE_TOKEN_RE = re.compile(r"^(\d+)(?:\s*-\s*(\d+))?$")
@@ -58,6 +67,9 @@ MERGE_WARNINGS: dict[str, str] = {
 }
 
 _active_mode: ContextVar[str] = ContextVar("active_conversion_mode", default="standard")
+_active_quality: ContextVar[int | None] = ContextVar(
+    "active_image_quality", default=None
+)
 
 
 def validate_conversion_mode(raw: str | None) -> str:
@@ -183,3 +195,61 @@ def select_pdf_pages(pdf_bytes: bytes, page_range: str | None) -> bytes:
     out = BytesIO()
     writer.write(out)
     return out.getvalue()
+
+
+def validate_image_quality(raw: str | None) -> int | None:
+    """Validate an optional JPEG quality integer between 10 and 100."""
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    if not re.fullmatch(r"\d+", cleaned):
+        raise ValidationError(
+            f"Image quality must be an integer between {MIN_IMAGE_QUALITY} and {MAX_IMAGE_QUALITY}.",
+            code="VALIDATION_ERROR",
+        )
+    value = int(cleaned)
+    if value < MIN_IMAGE_QUALITY or value > MAX_IMAGE_QUALITY:
+        raise ValidationError(
+            f"Image quality must be an integer between {MIN_IMAGE_QUALITY} and {MAX_IMAGE_QUALITY}.",
+            code="VALIDATION_ERROR",
+        )
+    return value
+
+
+@contextmanager
+def image_quality(quality: int | None) -> Iterator[int | None]:
+    """Bind an optional validated image quality override to the request context."""
+    validated = validate_image_quality(str(quality)) if quality is not None else None
+    token = _active_quality.set(validated)
+    try:
+        yield validated
+    finally:
+        _active_quality.reset(token)
+
+
+def get_image_quality() -> int | None:
+    """Return the active explicit JPEG quality override, if any."""
+    return _active_quality.get()
+
+
+def effective_jpeg_quality(
+    mode: str | None = None,
+    explicit_quality: int | None = None,
+) -> int:
+    """Resolve JPEG encoder quality from explicit override or active mode."""
+    if explicit_quality is not None:
+        return explicit_quality
+    active_override = get_image_quality()
+    if active_override is not None:
+        return active_override
+    active_mode = mode if mode is not None else get_conversion_mode()
+    return MODE_JPEG_QUALITY.get(active_mode, DEFAULT_IMAGE_QUALITY)
+
+
+def get_image_quality_payload() -> dict[str, int]:
+    """Return public JPEG quality bounds and defaults for GET /formats."""
+    return {
+        "min": MIN_IMAGE_QUALITY,
+        "max": MAX_IMAGE_QUALITY,
+        "default": DEFAULT_IMAGE_QUALITY,
+    }

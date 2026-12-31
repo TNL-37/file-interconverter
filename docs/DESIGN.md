@@ -72,9 +72,11 @@
 | A15 (UI Redesign) | Done | Full-screen Option 4 studio layout (3-column responsive shell, top nav, live `/health` & `/formats` views, XHR upload progress, session activity, in-browser `manifest.json` reader) + persisted Dark/Light mode toggle |
 | B1 | Done (`33a88d4`) | Server-driven `modes` & `merge_warnings` in `GET /formats` (`backend/converters/options.py`), optional `mode` parameter across `/convert`, `/convert-batch`, and `/merge`, dynamic `#conversionModeSelect` UI, removed hardcoded JS warning notices, unit/API/E2E tests |
 | B2 | Done (`8ad17ff`) | Password-protected PDF unlocking (`decrypt_pdf_if_encrypted` in `validators.py` + optional `password` form field on `/convert`, `/convert-batch`, `/merge`, 1024-char cap, never logged), contextual `#pdfPasswordRow` UI with show/hide & auto-clear, `errorCode` parsing in `api.js`, unit/API/E2E/integration tests |
-| B3 | Done | Added optional 1-based PDF `page_range` selection (validated syntax, max length/segments, order-preserving dedup, pre-conversion slicing across all PDF targets in single `/convert`, rejected on non-PDF/batch/merge), `features.page_range` in `/formats`, contextual `#pageRangeRow` UI, unit/API/E2E tests |
-| B4–B11 | Missing | Not present in baseline |
-| B12 | Done | Added `threading.Lock` + candidate-keyed positive/negative caching (`_FONT_CACHE`, `reset_font_cache()`) for `register_unicode_font()` and `register_devanagari_font()` in `backend/converters/text.py` + concurrency unit tests |
+| B3 | Done (`da61351`) | Optional 1-based PDF `page_range` selection (validated syntax, length/segment caps, order-preserving dedup, pre-conversion slicing on single `/convert`, rejected on non-PDF/batch/merge), `features.page_range` in `/formats`, `#pageRangeRow` UI, unit/API/E2E tests |
+| B4 | Done | JPEG encoder `quality` parameter (10–100, `optimize=True`) plus `mode`-derived presets (`fast=65`, `standard=85`, `high_quality=95`), `image_quality` bounds + `features.jpeg_quality` in `/formats`, contextual `#imageQualityRow` slider UI, unit/API/E2E tests |
+| B5 | Done | Accessible Move Up / Move Down queue reordering buttons in Merge/Batch modes (keyboard-safe, `aria-label`, disabled at bounds/busy), plus `rate_limit.py` unit test expansion above 90% coverage |
+| B6–B11 | Missing | Not present in baseline |
+| B12 | Done (`da61351`) | Thread-safe font registration with `threading.Lock` and candidate-keyed positive/negative caching (`_FONT_CACHE`, `reset_font_cache()`) in `backend/converters/text.py` + concurrency unit tests |
 | C1–C17 | Missing | Not present in baseline |
 
 ## 5. Known Constraints & Open Questions

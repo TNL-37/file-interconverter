@@ -13,6 +13,8 @@ from converters.options import (
     parse_page_range,
     select_pdf_pages,
     validate_conversion_mode,
+    image_quality,
+    validate_image_quality,
     validate_page_range_syntax,
 )
 from converters.registry import (
@@ -41,5 +43,7 @@ __all__ = [
     "parse_page_range",
     "select_pdf_pages",
     "validate_conversion_mode",
+    "image_quality",
+    "validate_image_quality",
     "validate_page_range_syntax",
 ]

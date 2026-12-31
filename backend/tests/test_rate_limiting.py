@@ -11,6 +11,8 @@ from rate_limit import (
     configure_proxy_fix,
     derive_client_ip,
     get_client_ip_from_request,
+    _normalize_ip,
+    extract_retry_after_seconds,
     warn_if_memory_storage,
 )
 
@@ -151,3 +153,58 @@ def test_api_rate_limit_ignores_spoofed_xff_and_sets_retry_after(client):
         headers={"X-Forwarded-For": real_ip},
     )
     assert health_resp.status_code == 200
+
+
+def test_normalize_ip_whitespace_returns_none():
+    assert _normalize_ip("   ") is None
+    assert _normalize_ip("") is None
+
+
+def test_extract_retry_after_seconds_fallbacks():
+    class HeaderErr:
+        def __init__(self, headers):
+            self._headers = headers
+
+        def get_headers(self):
+            return self._headers
+
+    assert extract_retry_after_seconds(HeaderErr([("Retry-After", "4.2")])) == 5
+
+    class LimitGranularity:
+        def get_expiry(self):
+            return 12.1
+
+    class LimitObj:
+        limit = LimitGranularity()
+
+    class BadHeaderWithLimitErr(HeaderErr):
+        limit = LimitObj()
+
+    assert (
+        extract_retry_after_seconds(
+            BadHeaderWithLimitErr([("Retry-After", "not-a-number")])
+        )
+        == 13
+    )
+
+    class ResetResponse:
+        def __init__(self, reset_val):
+            self.headers = {"X-RateLimit-Reset": reset_val}
+
+    class ResetErr:
+        response = ResetResponse(str(10**12))
+
+    assert extract_retry_after_seconds(ResetErr()) > 60
+
+    class BrokenLimitGranularity:
+        def get_expiry(self):
+            return "not-a-number"
+
+    class BrokenLimit:
+        limit = BrokenLimitGranularity()
+
+    class FallbackErr:
+        limit = BrokenLimit()
+        response = ResetResponse("invalid")
+
+    assert extract_retry_after_seconds(FallbackErr(), default_seconds=17) == 17

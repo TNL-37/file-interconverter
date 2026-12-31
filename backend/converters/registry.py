@@ -26,7 +26,9 @@ from converters.options import (
     MERGE_WARNINGS,
     conversion_mode,
     effective_render_scale,
+    get_image_quality_payload,
     get_modes_payload,
+    image_quality,
 )
 from converters.pdf import MIME_PDF, append_pdf_pages, pdf_to_docx, render_pdf_pages
 from converters.text import MIME_TXT, extract_text, text_to_pdf
@@ -165,6 +167,7 @@ DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = {
         engine="pillow",
         lossy=True,
         warning="JPEG compression is lossy and drops transparency.",
+        modes=("standard", "fast", "high_quality"),
     ),
     ("png", "pdf"): ConverterSpec(convert_image_bytes, engine="pillow", lossy=False),
     ("png", "docx"): ConverterSpec(
@@ -180,7 +183,12 @@ DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = {
         warning=_OCR_WARNING,
     ),
     ("jpeg", "png"): ConverterSpec(convert_image_bytes, engine="pillow", lossy=False),
-    ("jpeg", "jpeg"): ConverterSpec(convert_image_bytes, engine="pillow", lossy=False),
+    ("jpeg", "jpeg"): ConverterSpec(
+        convert_image_bytes,
+        engine="pillow",
+        lossy=False,
+        modes=("standard", "fast", "high_quality"),
+    ),
     ("jpeg", "pdf"): ConverterSpec(convert_image_bytes, engine="pillow", lossy=False),
     ("jpeg", "docx"): ConverterSpec(
         _img_to_docx, engine="pillow+python-docx", lossy=False
@@ -344,12 +352,13 @@ def convert_file(
     base_name: str,
     *,
     mode: str = "standard",
+    quality: int | None = None,
 ) -> tuple[bytes, str, str]:
     """Convert a single validated file using the registered dispatch table."""
     spec = DISPATCH_TABLE.get((source, target))
     if spec is None:
         raise ValidationError(f"Conversion from {source} to {target} is not supported.")
-    with conversion_mode(mode):
+    with conversion_mode(mode), image_quality(quality):
         return spec.run(file_bytes, base_name, target)
 
 
@@ -358,9 +367,10 @@ def merge_files(
     target: str,
     *,
     mode: str = "standard",
+    quality: int | None = None,
 ) -> tuple[bytes, str, str]:
     """Merge multiple validated files (even across formats) into one output."""
-    with conversion_mode(mode):
+    with conversion_mode(mode), image_quality(quality):
         return _merge_files_impl(items, target)
 
 
@@ -430,7 +440,12 @@ def get_formats_payload() -> dict[str, Any]:
             for (source, target), spec in sorted(DISPATCH_TABLE.items())
         ],
         "modes": get_modes_payload(),
+        "image_quality": get_image_quality_payload(),
         "merge_warnings": dict(MERGE_WARNINGS),
         "limits": settings.public_limits(),
-        "features": {**settings.feature_flags(), "page_range": True},
+        "features": {
+            **settings.feature_flags(),
+            "page_range": True,
+            "jpeg_quality": True,
+        },
     }

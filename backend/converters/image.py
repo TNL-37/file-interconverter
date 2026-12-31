@@ -7,12 +7,21 @@ import zipfile
 
 from PIL import Image, ImageOps
 
+from converters.options import effective_jpeg_quality
 from validators import ValidationError
 
 MIME_PNG = "image/png"
 MIME_JPEG = "image/jpeg"
 MIME_PDF = "application/pdf"
 WHITE_RGB = (255, 255, 255)
+
+
+def _save_image(img: Image.Image, buf: BytesIO, fmt: str) -> None:
+    """Encode an image using mode- or request-scoped JPEG quality."""
+    if fmt == "JPEG":
+        img.save(buf, format="JPEG", quality=effective_jpeg_quality(), optimize=True)
+    else:
+        img.save(buf, format=fmt)
 
 
 def apply_exif_orientation(img: Image.Image) -> Image.Image:
@@ -57,7 +66,7 @@ def pack_images(
     if len(images) == 1:
         img = flatten_to_rgb(images[0]) if fmt == "JPEG" else images[0]
         buf = BytesIO()
-        img.save(buf, format=fmt)
+        _save_image(img, buf, fmt)
         return buf.getvalue(), f"{base_name}.{target}", mime
 
     zip_buf = BytesIO()
@@ -65,7 +74,7 @@ def pack_images(
         for idx, img in enumerate(images, 1):
             out_img = flatten_to_rgb(img) if fmt == "JPEG" else img
             img_buf = BytesIO()
-            out_img.save(img_buf, format=fmt)
+            _save_image(out_img, img_buf, fmt)
             zf.writestr(f"{base_name}_page_{idx}.{target}", img_buf.getvalue())
     return zip_buf.getvalue(), f"{base_name}_{target}s.zip", "application/zip"
 
@@ -81,7 +90,7 @@ def convert_image_bytes(
         img = flatten_to_rgb(img)
     buf = BytesIO()
     fmt = "JPEG" if target == "jpeg" else target.upper()
-    img.save(buf, format=fmt)
+    _save_image(img, buf, fmt)
     mime = {
         "png": MIME_PNG,
         "jpeg": MIME_JPEG,

@@ -1089,6 +1089,32 @@ input:focus-visible {
   box-shadow: 0 0 0 2px var(--danger-bg);
 }
 
+.quality-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.quality-slider {
+  width: 150px;
+  accent-color: var(--indigo);
+  cursor: pointer;
+}
+
+.quality-value {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-soft);
+  min-width: 2.6rem;
+}
+
+.file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 .merge-option {
   display: inline-flex;
   align-items: center;
