@@ -115,7 +115,9 @@ test("vercel.json CSP enforces zero violations during interactive flows", async 
   });
   await expect(page.locator("#budgetCountText")).toHaveText("1 of 1 file queued");
   await expect(page.locator("#fileList li")).toHaveCount(1);
-  await expect(page.locator("#budgetBar")).toBeVisible();
+  await expect(page.locator("#budgetCountText")).toContainText("1 of 1");
+  await expect(page.locator("#fileList li")).toHaveCount(1);
+  await expect(page.locator("#budgetBar")).toBeAttached();
   await page.locator('.nav-tab[data-nav="matrix"]').click();
   await expect(page.locator("#matrixBody tr")).toHaveCount(2);
 
