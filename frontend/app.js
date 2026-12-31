@@ -39,6 +39,8 @@ let mode = "single";
 let conversionMode = "standard";
 let qualityBounds = { min: 10, max: 100, default: 85 };
 let qualityDirty = false;
+let ocrLanguages = [{ id: "eng", label: "English" }];
+let ocrLang = "eng";
 let targetFormat = "pdf";
 let selectedFiles = [];
 let activeJob = null;
@@ -82,6 +84,9 @@ const pageRangeInput = document.getElementById("pageRangeInput");
 const imageQualityRow = document.getElementById("imageQualityRow");
 const imageQualityInput = document.getElementById("imageQualityInput");
 const imageQualityValue = document.getElementById("imageQualityValue");
+const outputNameInput = document.getElementById("outputNameInput");
+const ocrLangRow = document.getElementById("ocrLangRow");
+const ocrLangSelect = document.getElementById("ocrLangSelect");
 const mergeToggle = document.getElementById("mergeToggle");
 const retryBtn = document.getElementById("retryBtn");
 const convertBtn = document.getElementById("convertBtn");
@@ -189,6 +194,27 @@ function qualityPresetForMode(activeMode) {
   return qualityBounds.default;
 }
 
+function syncOcrLangRow() {
+  const usesOcr =
+    targetFormat === "txt" &&
+    selectedFiles.some((item) => {
+      const ext = getExt(item.file.name);
+      return ext === "png" || ext === "jpeg" || (ext === "pdf" && conversionMode === "ocr");
+    });
+  ocrLangRow.classList.toggle("hidden", !usesOcr);
+  ocrLangSelect.replaceChildren();
+  ocrLanguages.forEach((lang) => {
+    const opt = document.createElement("option");
+    opt.value = lang.id;
+    opt.textContent = lang.label;
+    ocrLangSelect.appendChild(opt);
+  });
+  if (!ocrLanguages.some((l) => l.id === ocrLang)) {
+    ocrLang = "eng";
+  }
+  ocrLangSelect.value = ocrLang;
+}
+
 function syncQualityRow() {
   const show = targetFormat === "jpeg";
   imageQualityRow.classList.toggle("hidden", !show);
@@ -215,6 +241,7 @@ function syncModeSelector() {
     conversionMode
   );
   syncQualityRow();
+  syncOcrLangRow();
 }
 
 function switchNav(nav) {
@@ -601,6 +628,9 @@ async function fetchFormatsMetadata() {
   if (data.merge_warnings && typeof data.merge_warnings === "object") {
     mergeWarnings = data.merge_warnings;
   }
+  if (Array.isArray(data.ocr_languages) && data.ocr_languages.length) {
+    ocrLanguages = data.ocr_languages;
+  }
   if (data.image_quality && typeof data.image_quality === "object") {
     qualityBounds = {
       min: Number(data.image_quality.min) || 10,
@@ -642,6 +672,12 @@ async function runConversion() {
   formData.append("mode", conversionMode);
   if (targetFormat === "jpeg" && qualityDirty) {
     formData.append("quality", imageQualityInput.value);
+  }
+  if (outputNameInput.value.trim()) {
+    formData.append("output_name", outputNameInput.value.trim());
+  }
+  if (!ocrLangRow.classList.contains("hidden") && ocrLangSelect.value) {
+    formData.append("ocr_lang", ocrLangSelect.value);
   }
   if (hasQueuedPdf() && pdfPasswordInput.value) {
     formData.append("password", pdfPasswordInput.value);
@@ -819,6 +855,10 @@ conversionModeSelect.addEventListener("change", () => {
   conversionMode = conversionModeSelect.value || "standard";
   qualityDirty = false;
   syncModeSelector();
+});
+
+ocrLangSelect.addEventListener("change", () => {
+  ocrLang = ocrLangSelect.value || "eng";
 });
 
 imageQualityInput.addEventListener("input", () => {

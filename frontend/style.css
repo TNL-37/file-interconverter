@@ -1115,6 +1115,30 @@ input:focus-visible {
   gap: 0.25rem;
 }
 
+.output-name-row,
+.ocr-lang-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.output-name-input {
+  padding: 0.34rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.8rem;
+  min-width: 220px;
+}
+
+.output-name-input:hover,
+.output-name-input:focus-visible {
+  border-color: var(--cyan);
+  outline: none;
+}
+
 .merge-option {
   display: inline-flex;
   align-items: center;

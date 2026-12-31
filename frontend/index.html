@@ -510,6 +510,27 @@
                   <span id="imageQualityValue" class="quality-value">85%</span>
                 </div>
 
+                <div id="outputNameRow" class="output-name-row">
+                  <label class="dock-label" for="outputNameInput">Output Name:</label>
+                  <input
+                    id="outputNameInput"
+                    class="output-name-input"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="100"
+                    placeholder="Optional custom filename (no extension)"
+                    aria-label="Optional custom output filename"
+                  />
+                </div>
+
+                <div id="ocrLangRow" class="ocr-lang-row hidden">
+                  <label class="dock-label" for="ocrLangSelect">OCR Language:</label>
+                  <select id="ocrLangSelect" class="mode-select" aria-label="OCR language">
+                    <option value="eng">English</option>
+                  </select>
+                </div>
+
                 <label class="merge-option">
                   <input id="mergeToggle" type="checkbox" />
                   <span>Merge queued files into a single output</span>

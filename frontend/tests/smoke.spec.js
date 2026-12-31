@@ -103,6 +103,11 @@ async function mockBaseEndpoints(page, { healthAttemptsBeforeOk = 1 } = {}) {
           max_image_pixels: 25000000,
         },
         image_quality: { min: 10, max: 100, default: 85 },
+        ocr_languages: [
+          { id: "eng", label: "English" },
+          { id: "hin", label: "Hindi" },
+          { id: "eng+hin", label: "English + Hindi" },
+        ],
         features: {
           ocr: true,
           libreoffice: true,
@@ -496,4 +501,41 @@ test("JPEG quality slider sends quality and merge queue buttons reorder uploads"
   const idxFirst = mergeBody.indexOf("first.txt");
   expect(idxSecond).toBeGreaterThan(-1);
   expect(idxFirst).toBeGreaterThan(idxSecond);
+});
+
+test("custom output filename and OCR language selector send form fields", async ({ page }) => {
+  await mockBaseEndpoints(page);
+  let capturedBody = "";
+  await page.route("**/convert", async (route) => {
+    capturedBody = (route.request().postDataBuffer() || Buffer.alloc(0)).toString("latin1");
+    await route.fulfill({
+      status: 200,
+      contentType: "text/plain; charset=utf-8",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition": 'attachment; filename="Hindi_Note.txt"',
+      },
+      body: Buffer.from("Recognized"),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+  await expect(page.locator("#ocrLangRow")).toBeHidden();
+
+  await page.locator('#targetFormatPills .pill-btn[data-target="txt"]').click();
+  await page.setInputFiles("#fileInput", {
+    name: "scan.png",
+    mimeType: "image/png",
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  });
+  await expect(page.locator("#ocrLangRow")).toBeVisible();
+  await page.locator("#ocrLangSelect").selectOption("hin");
+  await page.locator("#outputNameInput").fill("Hindi Note");
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("Downloaded Hindi_Note.txt");
+  expect(capturedBody).toContain('name="output_name"');
+  expect(capturedBody).toContain("Hindi Note");
+  expect(capturedBody).toContain('name="ocr_lang"');
+  expect(capturedBody).toContain("hin");
 });
