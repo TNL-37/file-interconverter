@@ -1,4 +1,10 @@
-FROM python:3.11-slim
+# Pin exact @sha256 digest after verifying via `docker buildx imagetools inspect python:3.11-slim-bookworm`
+FROM python:3.11-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice \

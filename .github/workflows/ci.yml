@@ -6,9 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend-verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -47,9 +55,38 @@ jobs:
         working-directory: backend
         run: python -m pytest -m unit --cov=. --cov-report=term-missing --cov-fail-under=80
 
+  security-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      - name: Audit production Python dependencies
+        # Temporarily ignore CVE-2026-137940 (Pillow 13.0.0, no fix yet): triggers only on
+        # ImageMath div/mod by -1 on mode-"I" TIFF; API accepts PNG/JPEG only and has no ImageMath usage.
+        run: pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner off
+
+      - name: Audit dev Python dependencies
+        run: pip-audit -r backend/requirements-dev.txt --progress-spinner off
+
   container-integration:
     needs: backend-verify
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
