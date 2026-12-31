@@ -85,3 +85,18 @@ def test_env_example_documents_all_config_and_gunicorn_env_vars():
     documented = set(re.findall(r"^(?:#\s*)?([A-Z0-9_]+)=", env_example, re.MULTILINE))
     missing = sorted(expected - documented)
     assert not missing, f"Env vars missing from backend/.env.example: {missing}"
+
+
+def test_finalize_forwards_all_allowed_ctx_keys():
+    fixed_ctx_keys = {
+        "source_format",
+        "target_format",
+        "size_bucket",
+        "outcome",
+        "error_code",
+    }
+    forwarded = fixed_ctx_keys | set(app_module._OPTIONAL_LOG_CTX_KEYS)
+    missing = app_module._ALLOWED_CTX_KEYS - forwarded
+    assert not missing, (
+        f"Keys allowed in app.py but not forwarded in finalize_response_and_log: {missing}"
+    )

@@ -85,7 +85,8 @@
 | C1 | Done | Added `mode`, `quality`, and `ocr_lang` to `_EVENT_KEYS` in `backend/observability.py` so `app.py` request context fields are emitted in JSON logs |
 | C2 | Done | Added `backend/tests/test_contracts.py` verifying log-key parity, sensitive-key exclusion, `ERROR_CATALOG` docs parity, and `.env.example` coverage |
 | C3 | Done | Added `backend/.env.example`, `docker-compose.yml`, and `render.yaml` matching current `config.py` and `gunicorn.conf.py` runtime settings |
-| C4–C17 | Planned | Telemetry parity, Redis rate-limit option, Dockerfile digest pin, dep hygiene, `/ready`, docs sync, license (A13), coverage/FE/CI/release polish |
+| C4 | Done | Added `max_dim`, `strip_metadata`, and `rotate` to `_ALLOWED_CTX_KEYS` (`app.py`) and `_EVENT_KEYS` (`observability.py`) across `/convert`, `/convert-batch`, and `/merge`; confirmed image→PDF honors `max_dim` via `_save_image` with unit/API tests (`test_telemetry_c4.py`) |
+| C5–C17 | Planned | Redis rate-limit option, Dockerfile digest pin, dep hygiene, `/ready`, docs sync, license (A13), coverage/FE/CI/release polish |
 
 ## 5. Known Constraints & Open Questions
 

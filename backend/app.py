@@ -105,7 +105,22 @@ _ALLOWED_CTX_KEYS = {
     "mode",
     "quality",
     "ocr_lang",
+    "max_dim",
+    "strip_metadata",
+    "rotate",
 }
+_OPTIONAL_LOG_CTX_KEYS = (
+    "error_type",
+    "file_count",
+    "succeeded",
+    "failed",
+    "mode",
+    "quality",
+    "ocr_lang",
+    "max_dim",
+    "strip_metadata",
+    "rotate",
+)
 
 
 def _set_log_ctx(**kwargs: Any) -> None:
@@ -217,7 +232,7 @@ def finalize_response_and_log(response: Response) -> Response:
         "outcome": outcome,
         "error_code": error_code,
     }
-    for optional_key in ("error_type", "file_count", "succeeded", "failed"):
+    for optional_key in _OPTIONAL_LOG_CTX_KEYS:
         if optional_key in ctx:
             event[optional_key] = ctx[optional_key]
 
@@ -449,7 +464,14 @@ def convert() -> Response | tuple[Response, int]:
         strip_metadata = _parse_bool_flag(request.form.get("strip_metadata"))
         rotate = validate_pdf_rotation(request.form.get("rotate"))
         custom_output = request.form.get("output_name")
-        _set_log_ctx(mode=mode, quality=quality, ocr_lang=ocr_lang)
+        _set_log_ctx(
+            mode=mode,
+            quality=quality,
+            ocr_lang=ocr_lang,
+            max_dim=max_dim,
+            strip_metadata=strip_metadata,
+            rotate=rotate,
+        )
         page_range = validate_page_range_syntax(request.form.get("page_range"))
         pdf_password = request.form.get("password") or None
         file_bytes, source, base_name = _parse_and_validate_upload(
@@ -535,6 +557,9 @@ def convert_batch() -> Response | tuple[Response, int]:
         mode=mode,
         quality=quality,
         ocr_lang=ocr_lang,
+        max_dim=max_dim,
+        strip_metadata=strip_metadata,
+        rotate=rotate,
     )
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)
@@ -728,6 +753,9 @@ def merge() -> Response | tuple[Response, int]:
         mode=mode,
         quality=quality,
         ocr_lang=ocr_lang,
+        max_dim=max_dim,
+        strip_metadata=strip_metadata,
+        rotate=rotate,
     )
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)

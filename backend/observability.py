@@ -32,6 +32,9 @@ _EVENT_KEYS = (
     "mode",
     "quality",
     "ocr_lang",
+    "max_dim",
+    "strip_metadata",
+    "rotate",
 )
 
 
