@@ -316,3 +316,73 @@ test("conversion mode selector and fidelity notices come from /formats", async (
   ]);
   await expect(page.locator("#lossyWarning")).toContainText("Server merge notice for TXT output.");
 });
+
+test("password-protected PDF flow prompts, toggles visibility, retries with password, and clears", async ({
+  page,
+}) => {
+  await mockBaseEndpoints(page);
+  let calls = 0;
+  let secondBody = "";
+  await page.route("**/convert", async (route) => {
+    calls += 1;
+    if (calls === 1) {
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        headers: { ...CORS_HEADERS, "X-Request-ID": "req-pw-1" },
+        body: JSON.stringify({
+          error: {
+            code: "PDF_PASSWORD_REQUIRED",
+            message: "This PDF is password-protected.",
+          },
+        }),
+      });
+      return;
+    }
+    secondBody = (route.request().postDataBuffer() || Buffer.alloc(0)).toString("latin1");
+    await route.fulfill({
+      status: 200,
+      contentType: "text/plain; charset=utf-8",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition": 'attachment; filename="locked.txt"',
+      },
+      body: Buffer.from("Unlocked text"),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+  await expect(page.locator("#pdfPasswordRow")).toBeHidden();
+
+  await page.setInputFiles("#fileInput", {
+    name: "plain.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("no password needed"),
+  });
+  await expect(page.locator("#pdfPasswordRow")).toBeHidden();
+
+  await page.setInputFiles("#fileInput", {
+    name: "locked.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await expect(page.locator("#pdfPasswordRow")).toBeVisible();
+
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("password-protected");
+  await expect(page.locator("#pdfPasswordInput")).toBeFocused();
+  await expect(page.locator("#pdfPasswordInput")).toHaveClass(/input-error/);
+
+  await page.locator("#pdfPasswordInput").fill("my-pdf-pass");
+  await page.locator("#togglePasswordBtn").click();
+  await expect(page.locator("#pdfPasswordInput")).toHaveAttribute("type", "text");
+  await page.locator("#togglePasswordBtn").click();
+  await expect(page.locator("#pdfPasswordInput")).toHaveAttribute("type", "password");
+
+  await page.locator("#retryBtn").click();
+  await expect(page.locator("#status")).toContainText("Downloaded locked.txt");
+  expect(secondBody).toContain('name="password"');
+  expect(secondBody).toContain("my-pdf-pass");
+  await expect(page.locator("#pdfPasswordInput")).toHaveValue("");
+});

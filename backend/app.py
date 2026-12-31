@@ -42,6 +42,7 @@ from rate_limit import (
 from validators import (
     SUPPORTED_FORMATS,
     ValidationError,
+    decrypt_pdf_if_encrypted,
     normalize_ext,
     validate_file_content,
 )
@@ -263,8 +264,9 @@ def _parse_and_validate_upload(
     pre_read_bytes: bytes | None = None,
     *,
     record_size: bool = False,
+    password: str | None = None,
 ) -> tuple[bytes, str, str]:
-    """Read and validate an uploaded FileStorage object."""
+    """Read, validate, and decrypt (when PDF) an uploaded FileStorage object."""
     if not file_storage.filename or "." not in file_storage.filename:
         raise ValidationError("Invalid filename.", code="CONTENT_MISMATCH")
     base_name, raw_ext = file_storage.filename.rsplit(".", 1)
@@ -275,7 +277,9 @@ def _parse_and_validate_upload(
     )
     if record_size:
         _record_input_size(len(file_bytes))
-    source = validate_file_content(file_bytes, raw_ext)
+    source = validate_file_content(file_bytes, raw_ext, password=password)
+    if source == "pdf":
+        file_bytes = decrypt_pdf_if_encrypted(file_bytes, password=password)
     return file_bytes, source, base_name
 
 
@@ -408,8 +412,9 @@ def convert() -> Response | tuple[Response, int]:
     try:
         mode = validate_conversion_mode(request.form.get("mode"))
         _set_log_ctx(mode=mode)
+        pdf_password = request.form.get("password") or None
         file_bytes, source, base_name = _parse_and_validate_upload(
-            request.files["file"], record_size=True
+            request.files["file"], record_size=True, password=pdf_password
         )
         _set_log_ctx(source_format=source)
         data, download_name, mimetype = convert_file(
@@ -465,6 +470,7 @@ def convert_batch() -> Response | tuple[Response, int]:
             f"Total upload exceeds the {settings.max_batch_total_mb} MB batch limit.",
         )
 
+    pdf_password = request.form.get("password") or None
     deadline = time.monotonic() + settings.batch_budget_sec
     manifest_items: list[dict[str, Any]] = []
     seen_sources: set[str] = set()
@@ -499,7 +505,7 @@ def convert_batch() -> Response | tuple[Response, int]:
             source: str | None = None
             try:
                 file_bytes, source, base_name = _parse_and_validate_upload(
-                    file_storage, pre_read_bytes=raw_bytes
+                    file_storage, pre_read_bytes=raw_bytes, password=pdf_password
                 )
                 seen_sources.add(source)
                 data, out_name, _ = convert_file(
@@ -629,11 +635,14 @@ def merge() -> Response | tuple[Response, int]:
             f"Total upload exceeds the {settings.max_batch_total_mb} MB merge limit.",
         )
 
+    pdf_password = request.form.get("password") or None
     deadline = time.monotonic() + settings.merge_budget_sec
     try:
         with conversion_deadline(deadline):
             validated = [
-                _parse_and_validate_upload(f, pre_read_bytes=raw_bytes)
+                _parse_and_validate_upload(
+                    f, pre_read_bytes=raw_bytes, password=pdf_password
+                )
                 for f, raw_bytes in uploads
             ]
             sources = {src for _, src, _ in validated}

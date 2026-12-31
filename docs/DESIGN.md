@@ -70,8 +70,8 @@
 | A13 | Done | Rewrote `README.md` (Mermaid architecture diagram, screenshot placeholders, 36-route matrix typo fix, error codes, 32-var env table, Render/Vercel deployment guide, `AGPL-3.0` licensing note) and added `CONTRIBUTING.md` (pending live Render URL confirmation & `LICENSE` choice) |
 | A14 | Done (`f8f3db3`) | Global API security headers + HTTPS-only HSTS in `backend/app.py`, explicit CORS `methods`/`allow_headers`/`expose_headers`, strict `frontend/vercel.json` CSP (no `'unsafe-inline'`), Playwright CSP violation test, and temp-file leak unit tests |
 | A15 (UI Redesign) | Done | Full-screen Option 4 studio layout (3-column responsive shell, top nav, live `/health` & `/formats` views, XHR upload progress, session activity, in-browser `manifest.json` reader) + persisted Dark/Light mode toggle |
-| B1 | Done | Server-driven `modes` & `merge_warnings` in `GET /formats` (`backend/converters/options.py`), optional `mode` parameter (`standard`/`ocr`/`high_quality`/`fast`) across `/convert`, `/convert-batch`, and `/merge`, dynamic `#conversionModeSelect` UI, removed hardcoded JS warning notices, added unit/API/E2E tests |
-| B2–B11 | Missing | Not present in baseline |
+| B1 | Done (`33a88d4`) | Server-driven `modes` & `merge_warnings` in `GET /formats` (`backend/converters/options.py`), optional `mode` parameter across `/convert`, `/convert-batch`, and `/merge`, dynamic `#conversionModeSelect` UI, removed hardcoded JS warning notices, unit/API/E2E tests |
+| B3–B11 | Missing | Not present in baseline |
 | B12 | Partial | Font registration is cached via `pdfmetrics.getRegisteredFontNames()` |
 | C1–C17 | Missing | Not present in baseline |
 

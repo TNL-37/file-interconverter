@@ -13,6 +13,18 @@ export function parseErrorMessage(rawText, status) {
   return message;
 }
 
+export function parseErrorCode(rawText) {
+  try {
+    const parsed = JSON.parse(rawText);
+    if (parsed && parsed.error && typeof parsed.error === "object" && parsed.error.code) {
+      return String(parsed.error.code);
+    }
+  } catch {
+    // Non-JSON response body
+  }
+  return "";
+}
+
 export function parseRetryAfterMs(headerValue, fallbackMs = 2000) {
   if (!headerValue) return Math.min(MAX_RETRY_AFTER_MS, fallbackMs);
   const seconds = Number(String(headerValue).trim());
@@ -198,6 +210,7 @@ export function uploadWithRetry(url, formData, { maxBusyRetries = 2, onProgress,
         return {
           ok: false,
           status: xhr.status,
+          errorCode: parseErrorCode(rawText),
           errorMessage: parseErrorMessage(rawText, xhr.status),
           headers,
         };

@@ -72,6 +72,9 @@ const lossyWarning = document.getElementById("lossyWarning");
 const statusEl = document.getElementById("status");
 const conversionModeSelect = document.getElementById("conversionModeSelect");
 const modeHint = document.getElementById("modeHint");
+const pdfPasswordRow = document.getElementById("pdfPasswordRow");
+const pdfPasswordInput = document.getElementById("pdfPasswordInput");
+const togglePasswordBtn = document.getElementById("togglePasswordBtn");
 const mergeToggle = document.getElementById("mergeToggle");
 const retryBtn = document.getElementById("retryBtn");
 const convertBtn = document.getElementById("convertBtn");
@@ -112,6 +115,26 @@ function setHealthState(state, label) {
 
 function hideRetry() {
   retryBtn.classList.add("hidden");
+}
+
+function hasQueuedPdf() {
+  return selectedFiles.some((item) => getExt(item.file.name) === "pdf");
+}
+
+function clearPasswordInput() {
+  pdfPasswordInput.value = "";
+  pdfPasswordInput.type = "password";
+  pdfPasswordInput.classList.remove("input-error");
+  togglePasswordBtn.textContent = "Show";
+  togglePasswordBtn.setAttribute("aria-pressed", "false");
+}
+
+function syncPasswordRow() {
+  const show = hasQueuedPdf();
+  pdfPasswordRow.classList.toggle("hidden", !show);
+  if (!show) {
+    clearPasswordInput();
+  }
 }
 
 function computeAllowedModes() {
@@ -378,6 +401,7 @@ function renderFiles() {
   }
 
   syncModeSelector();
+  syncPasswordRow();
   updateBudgetWidget();
   updateLossyWarning();
 }
@@ -529,6 +553,10 @@ async function runConversion() {
   const formData = new FormData();
   formData.append("target_format", targetFormat);
   formData.append("mode", conversionMode);
+  if (hasQueuedPdf() && pdfPasswordInput.value) {
+    formData.append("password", pdfPasswordInput.value);
+  }
+  pdfPasswordInput.classList.remove("input-error");
   let endpoint = "/convert";
   if (mode === "single") {
     formData.append("file", selectedFiles[0].file);
@@ -612,6 +640,11 @@ async function runConversion() {
       item.statusText = "Failed";
     });
     retryBtn.classList.remove("hidden");
+    if (res.errorCode === "PDF_PASSWORD_REQUIRED" || res.errorCode === "PDF_PASSWORD_INVALID") {
+      pdfPasswordRow.classList.remove("hidden");
+      pdfPasswordInput.classList.add("input-error");
+      pdfPasswordInput.focus();
+    }
     setStatus(`${errMsg}${reqSuffix}`, "error");
     recordHistory(
       selectedFiles[0]?.file.name || "conversion",
@@ -645,6 +678,7 @@ async function runConversion() {
   triggerBlobDownload(res.blob, filename);
   const outFmt = filename.toLowerCase().endsWith(".zip") ? "zip" : targetFormat;
   recordHistory(filename, res.blob, outFmt, true, "Done");
+  clearPasswordInput();
   setStatus(`Done! Downloaded ${filename}.`, "success");
   renderFiles();
 }
@@ -687,6 +721,17 @@ conversionModeSelect.addEventListener("change", () => {
   syncModeSelector();
 });
 
+pdfPasswordInput.addEventListener("input", () => {
+  pdfPasswordInput.classList.remove("input-error");
+});
+
+togglePasswordBtn.addEventListener("click", () => {
+  const reveal = pdfPasswordInput.type === "password";
+  pdfPasswordInput.type = reveal ? "text" : "password";
+  togglePasswordBtn.textContent = reveal ? "Hide" : "Show";
+  togglePasswordBtn.setAttribute("aria-pressed", String(reveal));
+});
+
 mergeToggle.addEventListener("change", () => {
   switchNav(mergeToggle.checked ? "merge" : "batch");
 });
@@ -716,6 +761,7 @@ fileInput.addEventListener("change", (e) => {
 
 clearQueueBtn.addEventListener("click", () => {
   selectedFiles = [];
+  clearPasswordInput();
   hideRetry();
   setStatus("");
   renderFiles();

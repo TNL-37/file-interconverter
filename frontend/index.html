@@ -456,6 +456,31 @@
                   <span id="modeHint" class="mode-hint"></span>
                 </div>
 
+                <div id="pdfPasswordRow" class="password-row hidden">
+                  <label class="dock-label" for="pdfPasswordInput">PDF Password:</label>
+                  <div class="password-control">
+                    <input
+                      id="pdfPasswordInput"
+                      class="password-input"
+                      type="password"
+                      autocomplete="off"
+                      spellcheck="false"
+                      maxlength="1024"
+                      placeholder="Optional ? for locked PDFs"
+                      aria-label="Optional PDF password for encrypted files"
+                    />
+                    <button
+                      id="togglePasswordBtn"
+                      type="button"
+                      class="btn-ghost password-toggle"
+                      aria-pressed="false"
+                      aria-label="Toggle PDF password visibility"
+                    >
+                      Show
+                    </button>
+                  </div>
+                </div>
+
                 <label class="merge-option">
                   <input id="mergeToggle" type="checkbox" />
                   <span>Merge queued files into a single output</span>

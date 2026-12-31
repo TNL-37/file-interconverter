@@ -10,7 +10,7 @@ import zipfile
 import zlib
 
 from PIL import Image
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 
 from config import settings
 
@@ -19,6 +19,7 @@ Image.MAX_IMAGE_PIXELS = settings.max_image_pixels
 MAX_FILE_SIZE_BYTES = settings.max_file_size_bytes
 MAX_BATCH_FILES = settings.max_batch_files
 MAX_PDF_PAGES = settings.max_pdf_pages
+MAX_PDF_PASSWORD_LENGTH = 1024
 SUPPORTED_FORMATS = set(settings.supported_formats)
 
 OOXML_REQUIRED_PREFIX: dict[str, str] = {
@@ -59,6 +60,56 @@ _NESTED_ARCHIVE_MAGICS = (
 _MIN_RATIO_CHECK_BYTES = 64 * 1024
 _READ_CHUNK_BYTES = 64 * 1024
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _unlock_pdf_reader(reader: PdfReader, password: str | None) -> None:
+    """Decrypt an encrypted PdfReader in place or raise a catalog ValidationError."""
+    if not reader.is_encrypted:
+        return
+    if password is not None and len(password) > MAX_PDF_PASSWORD_LENGTH:
+        raise ValidationError(
+            "The provided PDF password is invalid.",
+            code="PDF_PASSWORD_INVALID",
+        )
+    if password is None or password == "":
+        if not reader.decrypt(""):
+            raise ValidationError(
+                "This PDF is password-protected.",
+                code="PDF_PASSWORD_REQUIRED",
+            )
+    elif not reader.decrypt(password):
+        raise ValidationError(
+            "The provided PDF password is invalid.",
+            code="PDF_PASSWORD_INVALID",
+        )
+
+
+def decrypt_pdf_if_encrypted(
+    file_bytes: bytes, *, password: str | None = None
+) -> bytes:
+    """Return decrypted PDF bytes when encrypted; otherwise return input unchanged."""
+    try:
+        reader = PdfReader(BytesIO(file_bytes))
+        if not reader.is_encrypted:
+            return file_bytes
+        _unlock_pdf_reader(reader, password)
+        writer = PdfWriter()
+        writer.clone_document_from_reader(reader)
+        out = BytesIO()
+        writer.write(out)
+        return out.getvalue()
+    except ValidationError:
+        raise
+    except NotImplementedError as exc:
+        raise ValidationError(
+            "This PDF uses an unsupported encryption method.",
+            code="CONTENT_MISMATCH",
+        ) from exc
+    except Exception as exc:
+        raise ValidationError(
+            "Corrupted or unreadable PDF file.",
+            code="CONTENT_MISMATCH",
+        ) from exc
 
 
 class ValidationError(ValueError):
@@ -323,18 +374,7 @@ def validate_file_content(
             )
         try:
             reader = PdfReader(BytesIO(file_bytes))
-            if reader.is_encrypted:
-                if password is None or password == "":
-                    if not reader.decrypt(""):
-                        raise ValidationError(
-                            "This PDF is password-protected.",
-                            code="PDF_PASSWORD_REQUIRED",
-                        )
-                elif not reader.decrypt(password):
-                    raise ValidationError(
-                        "The provided PDF password is invalid.",
-                        code="PDF_PASSWORD_INVALID",
-                    )
+            _unlock_pdf_reader(reader, password)
             if len(reader.pages) > MAX_PDF_PAGES:
                 raise ValidationError(
                     f"PDF exceeds the {MAX_PDF_PAGES}-page limit.",
