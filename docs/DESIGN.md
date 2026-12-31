@@ -69,6 +69,7 @@
 | A12 | Partial | Has word-boundary TXT→PPTX (no slide cap), DOCX/PPTX tables, `DejaVuSans` fallback, `expandtabs(4)`. Missing headers/footers/text boxes, grouped shapes/speaker notes, Devanagari font + `stringWidth` wrap, tall image fit, per-page PDF→PPTX size, EXIF transpose, white background for alpha→JPEG |
 | A13 | Partial | README exists with CI badge and privacy wording; missing Mermaid diagram, screenshot placeholders, env table, deployment guide, `CONTRIBUTING.md`, Licensing section, matrix typo fix (`DOC / PDF → PNG / JPEG`) |
 | A14 | Missing | No API security headers, no `vercel.json` CSP/security headers, no temp-leak test |
+| A15 (UI Redesign) | Done | Full-screen Option 4 studio layout (3-column responsive shell, top nav, live `/health` & `/formats` views, XHR upload progress, session activity, in-browser `manifest.json` reader) + persisted Dark/Light mode toggle |
 | B1 | Partial | Hardcoded notices in `app.js`; not driven by `/formats`, no `mode` selector |
 | B2–B11 | Missing | Not present in baseline |
 | B12 | Partial | Font registration is cached via `pdfmetrics.getRegisteredFontNames()` |

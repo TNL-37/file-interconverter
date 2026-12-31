@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,57 +7,304 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main class="container">
-    <header class="header">
-      <h1>File Interconverter</h1>
-      <p class="subtitle">Convert, batch-process, or merge documents and images across formats.</p>
+  <div class="app-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 3h5v5" />
+            <path d="M4 20 21 3" />
+            <path d="M21 16v5h-5" />
+            <path d="M15 15l6 6" />
+            <path d="M4 4l5 5" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">File Interconverter</span>
+          <span class="brand-subtitle">Stateless Document &amp; Image Studio</span>
+        </div>
+      </div>
+
+      <nav class="topnav" role="tablist" aria-label="Workspace navigation">
+        <button type="button" class="nav-tab active" data-nav="single" role="tab" aria-selected="true">Convert</button>
+        <button type="button" class="nav-tab" data-nav="batch" role="tab" aria-selected="false">Batch Convert</button>
+        <button type="button" class="nav-tab" data-nav="merge" role="tab" aria-selected="false">Merge Files</button>
+        <button type="button" class="nav-tab" data-nav="matrix" role="tab" aria-selected="false">Formats Matrix</button>
+        <button type="button" class="nav-tab" data-nav="limits" role="tab" aria-selected="false">Limits</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="healthPill" type="button" class="health-pill checking" title="Click to re-check backend status">
+          <span class="health-dot" aria-hidden="true"></span>
+          <span id="healthText">Checking</span>
+        </button>
+
+        <div class="theme-toggle" role="group" aria-label="Color theme">
+          <button id="themeLightBtn" type="button" class="theme-btn" aria-pressed="false" aria-label="Switch to light mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <span>Light</span>
+          </button>
+          <button id="themeDarkBtn" type="button" class="theme-btn active" aria-pressed="true" aria-label="Switch to dark mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+            <span>Dark</span>
+          </button>
+        </div>
+      </div>
     </header>
 
-    <div class="mode-tabs" role="tablist" aria-label="Conversion mode">
-      <button type="button" class="tab active" data-mode="single" role="tab" aria-selected="true">Single File</button>
-      <button type="button" class="tab" data-mode="batch" role="tab" aria-selected="false">Batch (ZIP)</button>
-      <button type="button" class="tab" data-mode="merge" role="tab" aria-selected="false">Cross-Format Merge</button>
+    <!-- Main 3-Column Full-Screen Grid -->
+    <div class="shell-body">
+      <!-- Left Sidebar -->
+      <aside class="sidebar sidebar-left" aria-label="Conversion controls and limits">
+        <section class="side-section">
+          <h2 class="side-heading">Conversion Mode</h2>
+          <div class="mode-cards">
+            <button type="button" class="mode-card active" data-mode="single" aria-pressed="true">
+              <span class="mode-icon grad-blue" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <path d="M14 2v6h6" />
+                </svg>
+              </span>
+              <span class="mode-meta">
+                <strong>Single File</strong>
+                <small>Direct converter</small>
+              </span>
+            </button>
+
+            <button type="button" class="mode-card" data-mode="batch" aria-pressed="false">
+              <span class="mode-icon grad-cyan" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+                  <path d="m3.3 7 8.7 5 8.7-5" />
+                  <path d="M12 22V12" />
+                </svg>
+              </span>
+              <span class="mode-meta">
+                <strong>Batch Converter</strong>
+                <small>ZIP archive + manifest</small>
+              </span>
+            </button>
+
+            <button type="button" class="mode-card" data-mode="merge" aria-pressed="false">
+              <span class="mode-icon grad-purple" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="8" height="10" rx="2" />
+                  <rect x="13" y="11" width="8" height="10" rx="2" />
+                  <path d="M7 13v3a2 2 0 0 0 2 2h4" />
+                </svg>
+              </span>
+              <span class="mode-meta">
+                <strong>Merge Files</strong>
+                <small>Multi-format output</small>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <section class="side-section">
+          <h2 class="side-heading">Quick Format Target</h2>
+          <div id="filterChips" class="chip-grid" role="group" aria-label="Quick format chips">
+            <button type="button" class="fmt-chip active" data-fmt="pdf">PDF</button>
+            <button type="button" class="fmt-chip" data-fmt="docx">DOCX</button>
+            <button type="button" class="fmt-chip" data-fmt="pptx">PPTX</button>
+            <button type="button" class="fmt-chip" data-fmt="png">PNG</button>
+            <button type="button" class="fmt-chip" data-fmt="jpeg">JPEG</button>
+            <button type="button" class="fmt-chip" data-fmt="txt">TXT</button>
+          </div>
+        </section>
+
+        <section class="side-section status-widgets">
+          <h2 class="side-heading">Status Widgets</h2>
+
+          <div class="widget-card">
+            <div class="widget-head">
+              <span>Upload Budget</span>
+              <span id="budgetCapLabel" class="widget-tag">Single</span>
+            </div>
+            <div class="widget-value">
+              <strong id="budgetUsedText">0.0 MB</strong>
+              <span id="budgetTotalText">/ 15.0 MB</span>
+            </div>
+            <div class="progress-track" aria-hidden="true">
+              <div id="budgetBar" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <p id="budgetCountText" class="widget-note">0 of 1 file selected</p>
+          </div>
+
+          <div class="widget-card">
+            <div class="widget-head">
+              <span>Rate Limit</span>
+              <span id="rateLimitBadge" class="widget-tag">Per IP</span>
+            </div>
+            <p id="rateLimitText" class="widget-value-sm">20/min single · 10/min batch &amp; merge</p>
+            <p id="rateLimitMeta" class="widget-note">Files are processed ephemerally in memory or temp directories and deleted after each request.</p>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Center Workspace -->
+      <main class="workspace">
+        <!-- Convert / Batch / Merge View -->
+        <section id="workspaceView" class="view-panel">
+          <div class="workspace-head">
+            <div>
+              <h1 id="workspaceTitle">Single File Workspace</h1>
+              <p id="workspaceSubtitle" class="workspace-sub">Convert one document or image across PNG, JPEG, PDF, DOCX, PPTX, and TXT.</p>
+            </div>
+            <button id="clearQueueBtn" type="button" class="btn-ghost" disabled>Clear Queue</button>
+          </div>
+
+          <section
+            id="dropzone"
+            class="dropzone"
+            tabindex="0"
+            role="button"
+            aria-label="Drop files here or press Enter to browse"
+          >
+            <input id="fileInput" type="file" accept=".pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg" hidden />
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+                <path d="M12 18v-6" />
+                <path d="m9 15 3-3 3 3" />
+              </svg>
+            </div>
+            <p class="dropzone-title">Drag &amp; Drop Files Here</p>
+            <p id="dropzoneHint" class="dropzone-hint">or click to upload (PDF, DOCX, PPTX, TXT, PNG, JPEG — Max 15 MB per file)</p>
+            <div class="dropzone-formats" aria-hidden="true">
+              <span>PDF</span><span>DOCX</span><span>PPTX</span><span>PNG</span><span>JPEG</span><span>TXT</span>
+            </div>
+          </section>
+
+          <div class="queue-section">
+            <div class="queue-head">
+              <h2>Active Upload Workspace</h2>
+              <span id="queueMeta" class="queue-meta">No files queued</span>
+            </div>
+            <ul id="fileList" class="file-list" aria-label="Selected files"></ul>
+            <div id="emptyQueueState" class="empty-queue">
+              <p>Drop files above or click to browse. You can switch between Single, Batch, and Merge at any time.</p>
+            </div>
+          </div>
+
+          <div id="lossyWarning" class="warning-banner hidden" role="note"></div>
+          <div id="status" class="status-banner" role="status" aria-live="polite"></div>
+
+          <!-- Bottom Action Dock -->
+          <div class="action-dock">
+            <div class="dock-left">
+              <div class="target-row">
+                <span class="dock-label">Target Format:</span>
+                <div id="targetFormatPills" class="target-pills" role="radiogroup" aria-label="Target output format">
+                  <button type="button" class="pill-btn active" data-target="pdf" role="radio" aria-checked="true">PDF</button>
+                  <button type="button" class="pill-btn" data-target="docx" role="radio" aria-checked="false">DOCX</button>
+                  <button type="button" class="pill-btn" data-target="pptx" role="radio" aria-checked="false">PPTX</button>
+                  <button type="button" class="pill-btn" data-target="png" role="radio" aria-checked="false">PNG</button>
+                  <button type="button" class="pill-btn" data-target="jpeg" role="radio" aria-checked="false">JPEG</button>
+                  <button type="button" class="pill-btn" data-target="txt" role="radio" aria-checked="false">TXT</button>
+                </div>
+              </div>
+
+              <label class="merge-option">
+                <input id="mergeToggle" type="checkbox" />
+                <span>Merge queued files into a single output</span>
+              </label>
+            </div>
+
+            <div class="dock-actions">
+              <button id="cancelBtn" type="button" class="btn-danger hidden">Cancel</button>
+              <button id="convertBtn" type="button" class="btn-primary" disabled>
+                <span id="convertBtnLabel">Convert &amp; Download</span>
+                <span id="fileCountBadge" class="count-badge hidden">0</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Formats Matrix View -->
+        <section id="matrixView" class="view-panel hidden">
+          <div class="workspace-head">
+            <div>
+              <h1>Formats Matrix</h1>
+              <p class="workspace-sub">Live conversion routes, engines, and fidelity notes from the backend registry. Click any target cell to jump into conversion.</p>
+            </div>
+            <div id="matrixFilterBanner" class="matrix-filter-wrap">
+              <span class="matrix-filter-label">Filter:</span>
+              <button type="button" class="fmt-chip matrix-filter-chip active" data-mfilter="all">All</button>
+              <button type="button" class="fmt-chip matrix-filter-chip" data-mfilter="pdf">PDF</button>
+              <button type="button" class="fmt-chip matrix-filter-chip" data-mfilter="docx">DOCX</button>
+              <button type="button" class="fmt-chip matrix-filter-chip" data-mfilter="pptx">PPTX</button>
+              <button type="button" class="fmt-chip matrix-filter-chip" data-mfilter="png">PNG</button>
+              <button type="button" class="fmt-chip matrix-filter-chip" data-mfilter="jpeg">JPEG</button>
+              <button type="button" class="fmt-chip matrix-filter-chip" data-mfilter="txt">TXT</button>
+            </div>
+          </div>
+          <div class="matrix-table-wrap">
+            <table class="matrix-table">
+              <thead>
+                <tr>
+                  <th>Source → Target</th>
+                  <th>Engine</th>
+                  <th>Fidelity</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="matrixBody">
+                <tr><td colspan="4" class="muted-cell">Loading conversion matrix from backend…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Limits View -->
+        <section id="limitsView" class="view-panel hidden">
+          <div class="workspace-head">
+            <div>
+              <h1>Limits &amp; Runtime Status</h1>
+              <p class="workspace-sub">Safety caps, active engines, and privacy notes reported by the API.</p>
+            </div>
+            <button id="refreshMetaBtn" type="button" class="btn-ghost">Refresh Status</button>
+          </div>
+          <div id="limitsCards" class="limits-grid"></div>
+          <div class="info-card">
+            <h2>Privacy &amp; Cold Start</h2>
+            <p>Uploaded files are processed in memory or ephemeral temporary directories and deleted immediately after each request. Application code does not persist uploaded files or filenames; standard hosting/platform access logs may retain request metadata.</p>
+            <p>If the backend runs on a free-tier sleeping instance, the first request after idle periods may take ~40 seconds to wake up.</p>
+          </div>
+        </section>
+      </main>
+
+      <!-- Right Sidebar -->
+      <aside class="sidebar sidebar-right" aria-label="Recent activity and batch manifest">
+        <div class="side-head-row">
+          <h2 class="side-heading">Recent Activity</h2>
+          <button id="clearHistoryBtn" type="button" class="link-btn hidden">Clear</button>
+        </div>
+
+        <ul id="recentList" class="recent-list" aria-label="Session conversion history"></ul>
+        <div id="emptyRecentState" class="empty-recent">
+          <p>Conversions completed during this browser session appear here for quick re-download.</p>
+        </div>
+
+        <section id="manifestPanel" class="manifest-panel hidden" aria-label="Last batch manifest">
+          <div class="side-head-row">
+            <h2 class="side-heading">Batch Manifest</h2>
+            <button id="downloadManifestBtn" type="button" class="link-btn">Download JSON</button>
+          </div>
+          <div id="manifestSummary" class="manifest-summary"></div>
+          <ul id="manifestItems" class="manifest-list"></ul>
+        </section>
+      </aside>
     </div>
-
-    <section
-      id="dropzone"
-      class="dropzone"
-      tabindex="0"
-      role="button"
-      aria-label="Drop files here or press Enter to browse"
-    >
-      <input id="fileInput" type="file" accept=".pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg" hidden />
-      <p class="dropzone-title">Drop file(s) here or <span class="link">browse</span></p>
-      <p id="dropzoneHint" class="dropzone-hint">PDF, DOCX, PPTX, TXT, PNG, JPEG — Max 15 MB per file</p>
-    </section>
-
-    <ul id="fileList" class="file-list" aria-label="Selected files"></ul>
-
-    <div class="controls">
-      <label for="targetFormat">Target Format</label>
-      <select id="targetFormat" aria-label="Target output format">
-        <option value="pdf">PDF</option>
-        <option value="docx">DOCX</option>
-        <option value="pptx">PPTX</option>
-        <option value="txt">TXT</option>
-        <option value="png">PNG</option>
-        <option value="jpeg">JPEG</option>
-      </select>
-    </div>
-
-    <div id="lossyWarning" class="warning hidden" role="note"></div>
-
-    <div class="actions">
-      <button id="convertBtn" type="button" class="btn primary" disabled>Convert</button>
-      <button id="cancelBtn" type="button" class="btn danger hidden">Cancel</button>
-    </div>
-
-    <div id="status" class="status" role="status" aria-live="polite"></div>
-
-    <footer class="footer">
-      <p>Limits: 15 MB/file · 30 PDF pages · Up to 5 files per batch/merge. First request may take ~40s if the free-tier server is waking up.</p>
-    </footer>
-  </main>
+  </div>
 
   <script src="config.js" defer></script>
   <script src="app.js" defer></script>
