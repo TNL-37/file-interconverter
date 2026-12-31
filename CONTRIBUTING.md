@@ -31,6 +31,7 @@ ruff format --check backend
 cd backend && python -m pytest -m unit --cov=. --cov-report=term-missing --cov-fail-under=80
 pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
 pip-audit -r backend/requirements-dev.txt
+docker compose config -q
 
 # Frontend
 cd frontend
@@ -46,6 +47,7 @@ CI also runs a Docker build + live `pytest -m integration` job against real Libr
 2. Register the `(source, target)` entry as a `ConverterSpec` in `backend/converters/registry.py` with accurate `engine`, `lossy`, and `warning` metadata.
 3. Add unit tests under `backend/tests/` (mark external-binary tests with `@pytest.mark.integration`).
 4. Update the conversion matrix in `README.md` and `docs/DESIGN.md`.
+5. If you add an environment variable in `config.py` or `gunicorn.conf.py`, document it in `backend/.env.example` (enforced by `backend/tests/test_contracts.py`).
 
 ## Security & Privacy Rules
 

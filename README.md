@@ -18,8 +18,8 @@ Full-stack, stateless document and image interconverter supporting single-file c
 ```mermaid
 flowchart LR
   User["Browser"] --> FE["Vercel Static Frontend\n(HTML/CSS/ES Modules + Strict CSP)"]
-  FE -->|"HTTPS + CORS\n(X-Request-ID)"| API["Render Backend\n(Gunicorn + Flask)"]
-  API --> MW["ProxyFix · Limiter · Security Headers\nJSON Logging · Error Envelope"]
+  FE -->|"HTTPS + CORS\n(X-Request-ID)"| API["Render Backend\n(Gunicorn + Flask · /health · /ready)"]
+  API --> MW["ProxyFix · Limiter (memory/Redis)\nSecurity Headers · JSON Logging · Error Envelope"]
   MW --> Val["Validators\n(Magic Bytes · Page/Pixel Caps · Zip-Bomb Guard)"]
   Val --> Reg["converters/ Registry\n(36 routes)"]
   Reg --> Eng1["Pillow · pypdf · pypdfium2\nReportLab · python-docx · python-pptx"]
@@ -36,20 +36,22 @@ For audit history and design details, see [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Features
 
-- **Single, Batch & Merge Modes:** Convert 1 file, batch 1–5 files into a ZIP containing `manifest.json`, or merge 2–5 files across formats into one output.
-- **Full-Screen Workspace UI:** Responsive 3-column layout with persisted Dark/Light toggle, inline SVG emblem (`frontend/favicon.svg`), live `/health` warm-up backoff, `/formats`-driven matrix and warnings, XHR upload progress, `503` auto-retry (`Retry-After`), session-only download history, and pure-JS `manifest.json` inspection, server-driven conversion mode selector (`standard`/`ocr`/`high_quality`/`fast`), and contextual encrypted-PDF password input (show/hide toggle, cleared on success or queue clear, never logged).
-- **Hardened Conversion Pipeline:** Magic-byte validation, OOXML zip-bomb checks (`ZIP_BOMB`), EXIF orientation normalization, alpha-to-white flattening for `JPEG`/`PDF`, DOCX headers/footers/text boxes/list markers, PPTX grouped shapes/speaker notes, metric-based PDF wrapping with Devanagari font fallback (`fonts-lohit-deva`), and isolated headless LibreOffice runs with process-group termination and POSIX `rlimit` caps.
-- **Observability & Security:** Structured JSON logs (`X-Request-ID`, coarsened size buckets, `url_rule` routes, `error_type`-only failures), proxy-aware rate limiting, API security headers, strict `frontend/vercel.json` CSP (`default-src 'self'`, no `'unsafe-inline'`), and CI-enforced Ruff, ESLint, Prettier, `pip-audit`, pytest coverage (`>=80%`), Playwright E2E, and live Docker integration tests.
+- **Single, Batch & Merge Modes:** Convert 1 file, batch 1–5 files into a ZIP containing `manifest.json`, or merge 2–5 files across formats into one output, with accessible queue reordering (Move Up / Move Down).
+- **Rich Conversion Controls:** Server-driven conversion modes (`standard`/`ocr`/`high_quality`/`fast`), encrypted-PDF unlocking (`password`, never logged), 1-based PDF `page_range` selection (single `/convert`), JPEG `quality` slider (10–100 with mode presets), custom `output_name` sanitization, allowlisted `ocr_lang` selection, PDF metadata stripping (`strip_metadata`), proportional image resizing (`max_dim` 100–4096 px), and clockwise PDF rotation (`rotate=90|180|270`).
+- **Full-Screen Workspace UI:** Responsive 3-column layout with persisted Dark/Light toggle, inline SVG emblem (`frontend/favicon.svg`), live `/health` warm-up backoff, `/formats`-driven matrix and warnings, XHR upload progress, `503` auto-retry (`Retry-After`), session-only download history, and pure-JS `manifest.json` inspection.
+- **Hardened Conversion Pipeline:** Magic-byte validation, OOXML zip-bomb checks (`ZIP_BOMB`), EXIF orientation normalization, alpha-to-white flattening for `JPEG`/`PDF`, DOCX headers/footers/text boxes/list markers, PPTX grouped shapes/speaker notes, metric-based PDF wrapping with thread-safe cached Devanagari font fallback (`fonts-lohit-deva`), and isolated headless LibreOffice runs with process-group termination and POSIX `rlimit` caps.
+- **Observability & Security:** Structured JSON logs (`X-Request-ID`, coarsened size buckets, `url_rule` routes, option telemetry, `error_type`-only failures), proxy-aware rate limiting (with bundled `redis==7.4.1` support), API security headers, strict `frontend/vercel.json` CSP (`default-src 'self'`, no `'unsafe-inline'`), contract tests, and CI-enforced Ruff, ESLint, Prettier, `pip-audit`, pytest coverage (`>=80%`), Compose validation, Playwright E2E, and live Docker integration tests.
 
 ## API Endpoints
 
 | Method | Path | Rate Limit Env | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Exempt | Liveness check (`{"status": "ok"}`) |
-| `GET` | `/formats` | `RATELIMIT_FORMATS` | Conversion matrix, lossy notes, `modes`, `merge_warnings`, public limits, feature flags |
-| `POST` | `/convert` | `RATELIMIT_CONVERT` | Single-file conversion (`file`, `target_format`, optional `mode`, optional `password`) |
-| `POST` | `/convert-batch` | `RATELIMIT_BATCH` | Batch conversion (`files`, `target_format`, optional `mode`, optional `password`) returning ZIP + `manifest.json` |
-| `POST` | `/merge` | `RATELIMIT_MERGE` | Cross-format merge (`files`, `target_format`, 2–`MAX_BATCH_FILES` files, optional `mode`, optional `password`) |
+| `GET` | `/ready` | Exempt | Readiness probe checking enabled engines (`soffice`, `tesseract`, `pdf2docx`); returns `200 ready` or `503 degraded` without leaking paths/versions |
+| `GET` | `/formats` | `RATELIMIT_FORMATS` | Conversion matrix, lossy notes, `modes`, `merge_warnings`, `image_quality`, `image_max_dim`, `ocr_languages`, public limits, feature flags |
+| `POST` | `/convert` | `RATELIMIT_CONVERT` | Single-file conversion (`file`, `target_format`, optional `mode`, `password`, `page_range` [PDF only], `quality`, `output_name`, `ocr_lang`, `strip_metadata`, `max_dim`, `rotate`) |
+| `POST` | `/convert-batch` | `RATELIMIT_BATCH` | Batch conversion (`files`, `target_format`, optional `mode`, `password`, `quality`, `output_name`, `ocr_lang`, `strip_metadata`, `max_dim`, `rotate`) returning ZIP + `manifest.json` (`page_range` rejected) |
+| `POST` | `/merge` | `RATELIMIT_MERGE` | Cross-format merge (`files`, `target_format`, 2–`MAX_BATCH_FILES` files, optional `mode`, `password`, `quality`, `output_name`, `ocr_lang`, `strip_metadata`, `max_dim`, `rotate`) (`page_range` rejected) |
 
 ## Conversion Matrix (36 Routes)
 
@@ -57,19 +59,19 @@ Includes 30 non-identity routes and 6 identity pass-through/re-encode routes (`p
 
 | Source → Target | Count | Engine / Library | Fidelity Notes |
 | :--- | :---: | :--- | :--- |
-| `PNG / JPEG → PNG / JPEG / PDF` | 6 | Pillow | EXIF auto-transpose; `RGBA`/`LA`/`PA`/transparent `P` flattened to white for `JPEG`/`PDF`; `JPEG` is lossy |
+| `PNG / JPEG → PNG / JPEG / PDF` | 6 | Pillow | EXIF auto-transpose; `RGBA`/`LA`/`PA`/transparent `P` flattened to white for `JPEG`/`PDF`; `JPEG` is lossy; honors `quality` and `max_dim` |
 | `PNG / JPEG → DOCX` | 2 | Pillow + `python-docx` | EXIF auto-transpose; scaled to fit usable page width and height |
 | `PNG / JPEG → PPTX` | 2 | Pillow + `python-pptx` | EXIF auto-transpose; proportionally centered on slide canvas |
-| `PNG / JPEG → TXT` | 2 | `pytesseract` (Tesseract OCR) | English OCR; accuracy depends on image clarity |
+| `PNG / JPEG → TXT` | 2 | `pytesseract` (Tesseract OCR) | Allowlisted `ocr_lang` selection (default `eng`); accuracy depends on image clarity |
 | `DOCX / PPTX → PDF` | 2 | LibreOffice (`soffice --headless`) | High-fidelity layout; isolated profile and semaphore-limited |
 | `PDF → DOCX` | 1 | `pdf2docx` (image fallback) | Complex layouts may differ; falls back to page images and logs `error_type` only |
 | `PDF → PPTX` | 1 | `pypdfium2` + `python-pptx` | Lossy: rasterizes pages as image slides |
-| `PDF / DOCX / PPTX / TXT → PNG / JPEG` | 8 | Normalized to PDF + `pypdfium2` + Pillow | Rasterized pages (ZIP archive for multi-page outputs) |
+| `PDF / DOCX / PPTX / TXT → PNG / JPEG` | 8 | Normalized to PDF + `pypdfium2` + Pillow | Rasterized pages (ZIP archive for multi-page outputs); honors `mode`, `quality`, `max_dim` |
 | `TXT → TXT / PDF / DOCX / PPTX` | 4 | Passthrough / ReportLab / `python-docx` / `python-pptx` | `stringWidth` wrapping; Devanagari font fallback (`fonts-lohit-deva`; basic shaping); `MAX_TXT_SLIDES` cap |
-| `PDF → TXT` | 1 | `pypdf` (`pytesseract` fallback) | OCR runs when extracted text is empty |
+| `PDF → TXT` | 1 | `pypdf` (`pytesseract` fallback) | OCR runs when extracted text is empty or `mode=ocr` (honors `ocr_lang`) |
 | `DOCX → TXT / PPTX` | 2 | `python-docx` (+ `python-pptx`) | Text-only extraction: headers, footers, tables, text boxes (skipping `mc:Fallback`), list markers |
 | `PPTX → TXT / DOCX` | 2 | `python-pptx` (+ `python-docx`) | Text-only extraction: text frames, tables, grouped shapes, speaker notes |
-| `PDF → PDF`, `DOCX → DOCX`, `PPTX → PPTX` | 3 | Passthrough | Returns input bytes unchanged |
+| `PDF → PDF`, `DOCX → DOCX`, `PPTX → PPTX` | 3 | Passthrough | Returns input bytes unchanged unless PDF `page_range`, `rotate`, or `strip_metadata` is requested |
 
 Cross-format merge (`POST /merge`) preserves visual layouts when targeting **PDF**; merging into **TXT/DOCX/PPTX** joins extracted text.
 
@@ -97,6 +99,8 @@ Errors return `{"error": {"code": "...", "message": "..."}}` without raw excepti
 
 ## Environment Variables (`backend/config.py`)
 
+See [`backend/.env.example`](backend/.env.example) for a complete template including `GUNICORN_*` tuning variables (verified against code by `backend/tests/test_contracts.py`).
+
 | Variable | Default | Notes |
 | :--- | :--- | :--- |
 | `MAX_FILE_SIZE_MB` | `15` | Per-file upload limit (min `1`) |
@@ -120,26 +124,26 @@ Errors return `{"error": {"code": "...", "message": "..."}}` without raw excepti
 | `MAX_TXT_SLIDES` | `100` | Max generated slides for `TXT → PPTX` (min `1`) |
 | `ALLOWED_ORIGINS` | `https://file-interconverter.vercel.app,http://localhost:5173,http://localhost:3000,http://127.0.0.1:5500` | Comma-separated CORS origin allowlist |
 | `TRUSTED_PROXY_COUNT` | `1` | Trusted reverse-proxy hop count for `ProxyFix`/XFF IP extraction (min `0`) |
-| `RATELIMIT_STORAGE_URI` | `memory://` | Use Redis/Upstash URI in production; `memory://` logs a warning |
+| `RATELIMIT_STORAGE_URI` | `memory://` | Use Redis/Upstash URI in production (`redis==7.4.1` is bundled); `memory://` logs a warning |
 | `RATELIMIT_DEFAULT` | `120 per hour` | Default Flask-Limiter limit |
 | `RATELIMIT_CONVERT` | `20 per minute` | Limit for `POST /convert` |
 | `RATELIMIT_BATCH` | `10 per minute` | Limit for `POST /convert-batch` |
 | `RATELIMIT_MERGE` | `10 per minute` | Limit for `POST /merge` |
 | `RATELIMIT_FORMATS` | `60 per minute` | Limit for `GET /formats` |
-| `FEATURE_OCR` | `true` | Reported by `/formats` feature flags |
-| `FEATURE_LIBREOFFICE` | `true` | Reported by `/formats` feature flags |
-| `FEATURE_PDF2DOCX` | `true` | Reported by `/formats` feature flags |
+| `FEATURE_OCR` | `true` | Reported by `/formats` and checked by `/ready` |
+| `FEATURE_LIBREOFFICE` | `true` | Reported by `/formats` and checked by `/ready` |
+| `FEATURE_PDF2DOCX` | `true` | Reported by `/formats` and checked by `/ready` |
 | `FLASK_DEBUG` | `false` | Local development only |
-| `PORT` | `5000` | Flask dev server port (`Dockerfile` healthcheck defaults to `10000`) |
+| `PORT` | `5000` | Flask dev server port (`Dockerfile` / `gunicorn.conf.py` default to `10000`) |
 
 ## Deployment Guide
 
 ### Backend (Render / Docker)
 
-1. Deploy `backend/` using `backend/Dockerfile` (`python:3.11-slim-bookworm` with `libreoffice`, `fonts-dejavu`, `fonts-liberation`, `fonts-lohit-deva`, `tesseract-ocr`, and `curl`).
+1. Use the included [`render.yaml`](render.yaml) Blueprint or deploy `backend/` directly with `backend/Dockerfile` (base image pinned to `python:3.11-slim-bookworm@sha256:239247b4474bd06f64928957080b8b3f0e6b889288c1d1c9cbe77ad489628254`).
 2. Set `ALLOWED_ORIGINS` to your deployed frontend origin (comma-separated, no trailing slashes).
 3. Set `TRUSTED_PROXY_COUNT` to match the reverse-proxy hops in front of Gunicorn (`1` is typically right on Render; verify against real `X-Forwarded-For` headers).
-4. Set `RATELIMIT_STORAGE_URI` to a shared Redis/Upstash URI in production so rate limits persist across workers/restarts.
+4. Set `RATELIMIT_STORAGE_URI` to a shared Redis/Upstash URI (e.g., `redis://host:6379/0`) in production so rate limits persist across workers/restarts.
 5. Note: Free-tier Render instances sleep when idle; the first request can take ~40 seconds to wake up.
 
 ### Frontend API URL (Vercel)
@@ -151,12 +155,12 @@ The frontend reads the backend URL exclusively from `frontend/config.js` (`windo
 3. Ensure `ALLOWED_ORIGINS` on Render includes the deployed Vercel origin. `backend/app.py` exposes `Content-Disposition`, `X-Request-ID`, `Retry-After`, and `X-RateLimit-*` via CORS `expose_headers`.
 4. `frontend/vercel.json` enforces strict security headers and CSP (`connect-src 'self' https://*.onrender.com`). Update `connect-src` if you host the backend on a custom domain outside `*.onrender.com`.
 
-> **Live backend:** `https://file-interconverter-api-v2.onrender.com` (verified 2026-12-31).
+> **Live backend:** `https://file-interconverter-api-v2.onrender.com` (B1–B11 verified live).
 
 ## Privacy & Security Notes
 
-- **Ephemeral Processing:** Uploaded files are processed in memory (`BytesIO`) or scoped temporary directories deleted after each request. Application code does not persist uploaded files or log filenames/contents; hosting platforms may still retain standard HTTP access logs.
-- **Dependency Advisory Note:** CI `pip-audit` currently ignores `CVE-2026-137940` (Pillow `13.0.0`, no upstream fix yet). It triggers only on `ImageMath` divide/modulo by `-1` against a mode-`I` TIFF; this API accepts PNG/JPEG only and does not use `ImageMath`.
+- **Ephemeral Processing:** Uploaded files are processed in memory (`BytesIO`) or scoped temporary directories deleted after each request. Application code does not persist uploaded files or log filenames, passwords, or contents; hosting platforms may still retain standard HTTP access logs.
+- **Dependency Advisory Note:** CI `pip-audit` currently ignores `CVE-2026-137940` (Pillow `13.0.0`, no upstream fix confirmed yet). It triggers only on `ImageMath` divide/modulo by `-1` against a mode-`I` TIFF; this API accepts PNG/JPEG only and does not use `ImageMath`.
 
 ## Local Development
 
@@ -164,11 +168,20 @@ The frontend reads the backend URL exclusively from `frontend/config.js` (`windo
 
 ```bash
 cd backend
+cp .env.example .env
 pip install -r requirements.txt -r requirements-dev.txt
 ruff check .
 ruff format --check .
 pytest -m unit --cov=. --cov-report=term-missing --cov-fail-under=80
 python app.py
+```
+
+Run with Docker Compose (optional Redis rate-limit store):
+
+```bash
+docker compose up --build
+# With shared Redis:
+RATELIMIT_STORAGE_URI=redis://redis:6379/0 docker compose --profile redis up --build
 ```
 
 Run live container integration tests (`libreoffice` + `tesseract`):
