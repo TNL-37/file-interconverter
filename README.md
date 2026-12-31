@@ -1,8 +1,11 @@
 # File Interconverter
 
 [![CI](https://github.com/TNL-37/file-interconverter/actions/workflows/ci.yml/badge.svg)](https://github.com/TNL-37/file-interconverter/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/github/v/tag/TNL-37/file-interconverter?label=version)](https://github.com/TNL-37/file-interconverter/releases)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
-**Live Demo:** [https://file-interconverter.vercel.app](https://file-interconverter.vercel.app)
+**Live Demo:** [https://file-interconverter.vercel.app](https://file-interconverter.vercel.app)  
+**Latest Release:** `v1.0.0` (4/4 CI jobs green) | **Checks:** 221 unit/contract tests (~95.4% coverage), 14 Docker integration tests, 11 Playwright E2E tests
 
 Full-stack, stateless document and image interconverter supporting single-file conversion, batch ZIP conversion with `manifest.json`, and cross-format merging across **PDF, DOCX, PPTX, TXT, PNG, and JPEG**.
 
@@ -36,8 +39,8 @@ For audit history and design details, see [`docs/DESIGN.md`](docs/DESIGN.md).
 ## Features
 
 - **Single, Batch & Merge Modes:** Convert 1 file, batch 1–5 files into a ZIP containing `manifest.json`, or merge 2–5 files across formats into one output, with accessible queue reordering (Move Up / Move Down).
-- **Rich Conversion Controls:** Server-driven conversion modes (`standard`/`ocr`/`high_quality`/`fast`), encrypted-PDF unlocking (`password`, never logged), 1-based PDF `page_range` selection (single `/convert`), JPEG `quality` slider (10–100 with mode presets), custom `output_name` sanitization, allowlisted `ocr_lang` selection, PDF metadata stripping (`strip_metadata`), proportional image resizing (`max_dim` 100–4096 px), and clockwise PDF rotation (`rotate=90|180|270`).
-- **Full-Screen Workspace UI:** Responsive 3-column layout with persisted Dark/Light toggle, inline SVG emblem (`frontend/favicon.svg`), live `/health` warm-up backoff, `/formats`-driven matrix and warnings, XHR upload progress, `503` auto-retry (`Retry-After`), session-only download history, and pure-JS `manifest.json` inspection.
+- **Rich Conversion Controls:** Server-driven conversion modes (`standard`/`ocr`/`high_quality`/`fast`), encrypted-PDF unlocking (`password`, never logged), 1-based PDF `page_range` selection (single `/convert`), JPEG `quality` slider (10–100 with mode presets), custom `output_name` sanitization, allowlisted `ocr_lang` selection, PDF metadata stripping (`strip_metadata`, clears Info dict and XMP streams), proportional image resizing (`max_dim` 100–4096 px), and clockwise PDF rotation (`rotate=90|180|270`).
+- **Full-Screen Workspace UI:** Responsive 3-column layout with persisted Dark/Light toggle, inline SVG emblem (`frontend/favicon.svg`), live `/health` warm-up backoff, `/formats`-driven matrix and warnings, XHR upload progress, `503` auto-retry (`Retry-After`), session-only download history, pure-JS `manifest.json` inspection, pre-flight client-side validation (0-byte files, PDF `page_range` syntax, reversed-range, and 50-segment checks, alphanumeric `output_name`, and `max_dim` bounds), and keyboard/ARIA accessibility (`select:focus-visible`, `aria-invalid`, and `aria-pressed` filter chips).
 - **Hardened Conversion Pipeline:** Magic-byte validation, OOXML zip-bomb checks (`ZIP_BOMB`), EXIF orientation normalization, alpha-to-white flattening for `JPEG`/`PDF`, DOCX headers/footers/text boxes/list markers, PPTX grouped shapes/speaker notes, metric-based PDF wrapping with thread-safe cached Devanagari font fallback (`fonts-lohit-deva`), and isolated headless LibreOffice runs with process-group termination and POSIX `rlimit` caps.
 - **Observability & Security:** Structured JSON logs (`X-Request-ID`, coarsened size buckets, `url_rule` routes, option telemetry, `error_type`-only failures), proxy-aware rate limiting (with bundled `redis==7.4.1` support), API security headers, strict `frontend/vercel.json` CSP (`default-src 'self'`, no `'unsafe-inline'`), contract tests, and CI-enforced Ruff, ESLint, Prettier, `pip-audit`, pytest coverage (`>=80%`), Compose validation, Playwright E2E, and live Docker integration tests.
 
@@ -160,6 +163,7 @@ The frontend reads the backend URL exclusively from `frontend/config.js` (`windo
 
 - **Ephemeral Processing:** Uploaded files are processed in memory (`BytesIO`) or scoped temporary directories deleted after each request. Application code does not persist uploaded files or log filenames, passwords, or contents; hosting platforms may still retain standard HTTP access logs.
 - **Dependency Advisory Note:** CI `pip-audit` currently ignores `CVE-2026-137940` (Pillow `13.0.0`, no upstream fix confirmed yet). It triggers only on `ImageMath` divide/modulo by `-1` against a mode-`I` TIFF; this API accepts PNG/JPEG only and does not use `ImageMath`.
+- **Dependency Pin Note:** Pinned `pypdfium2==4.30.0` (avoiding yanked `4.30.1` for `crbug.com/387277993`) and verified `X-Request-ID` / sanitized envelopes across `429`, `500`, `503`, and `504` responses.
 
 ## Local Development
 

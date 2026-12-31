@@ -29,7 +29,7 @@
 | `ruff check backend` | `All checks passed!` | `ruff==0.11.2` |
 | `ruff format --check backend` | `4 files would be reformatted` | Resolved in subsequent commits (`41 files already formatted`) |
 | `pytest -v` (before installing missing deps) | Collection error | `ModuleNotFoundError: No module named 'flask_limiter'` |
-| `pytest -v` (baseline after installing deps) | `9 passed, 1 warning in 2.55s` | Current suite: `213 unit passed` (`93.36%` coverage) + `14 integration` |
+| `pytest -v` (baseline after installing deps) | `9 passed, 1 warning in 2.55s` | Current suite: `221 unit passed` (`95.40%` coverage) + `14 integration` + `11 Playwright E2E` |
 | Local system binaries | `soffice`, `tesseract`, `gs`: NOT FOUND | `pdftoppm` found via MiKTeX |
 | Docker daemon | Not running | `dockerDesktopLinuxEngine` pipe not found |
 | Dependency dry-run findings (Py 3.14) | Warnings observed | `pypdfium2==4.30.1` yanked (`crbug.com/387277993`); `pillow==13.0.0` temporarily ignores `CVE-2026-137940`; `pdf2docx==0.5.8` pulls `PyMuPDF` (`AGPL-3.0`) |
@@ -103,7 +103,7 @@
 | C14 | Done | Added pre-flight client validation in `frontend/app.js` for 0-byte files, PDF `page_range` syntax, alphanumeric `output_name`, and `max_dim` bounds + E2E test #11 |
 | C15 | Done | Added `test_security_c15.py` verifying XMP + Info PDF metadata stripping and `X-Request-ID` / sanitized envelopes on `429`, `500`, `503`, and `504` |
 | C16 | Done (`09252e2`) | Added `docker compose config -q` to `ci.yml` and expanded `test_integration_live.py` with `/ready` and B3–B10 container checks |
-| C17 | Done | Captured live `docs/screenshots/{desktop-dark,desktop-light,mobile}.png` via Playwright, replaced `README.md` placeholders, cleaned local artifacts, and prepared `v1.0.0` release |
+| C17 | Done | Captured live `docs/screenshots/{desktop-dark,desktop-light,mobile}.png` via Playwright, replaced `README.md` placeholders, cleaned local artifacts, and tagged `v1.0.0` on `9e22576` (all 4 CI jobs green) |
 
 ## 5. Known Constraints & Open Questions
 
