@@ -38,6 +38,7 @@ let activeNav = "single";
 let mode = "single";
 let conversionMode = "standard";
 let qualityBounds = { min: 10, max: 100, default: 85 };
+let maxDimBounds = { min: 100, max: 4096 };
 let qualityDirty = false;
 let ocrLanguages = [{ id: "eng", label: "English" }];
 let ocrLang = "eng";
@@ -87,6 +88,10 @@ const imageQualityValue = document.getElementById("imageQualityValue");
 const outputNameInput = document.getElementById("outputNameInput");
 const ocrLangRow = document.getElementById("ocrLangRow");
 const ocrLangSelect = document.getElementById("ocrLangSelect");
+const stripMetadataRow = document.getElementById("stripMetadataRow");
+const stripMetadataInput = document.getElementById("stripMetadataInput");
+const maxDimRow = document.getElementById("maxDimRow");
+const maxDimInput = document.getElementById("maxDimInput");
 const mergeToggle = document.getElementById("mergeToggle");
 const retryBtn = document.getElementById("retryBtn");
 const convertBtn = document.getElementById("convertBtn");
@@ -215,6 +220,22 @@ function syncOcrLangRow() {
   ocrLangSelect.value = ocrLang;
 }
 
+function syncB8B9Rows() {
+  const showStrip = targetFormat === "pdf";
+  stripMetadataRow.classList.toggle("hidden", !showStrip);
+  if (!showStrip) {
+    stripMetadataInput.checked = false;
+  }
+  const showMaxDim = targetFormat === "png" || targetFormat === "jpeg";
+  maxDimRow.classList.toggle("hidden", !showMaxDim);
+  if (!showMaxDim) {
+    maxDimInput.value = "";
+  } else {
+    maxDimInput.min = String(maxDimBounds.min);
+    maxDimInput.max = String(maxDimBounds.max);
+  }
+}
+
 function syncQualityRow() {
   const show = targetFormat === "jpeg";
   imageQualityRow.classList.toggle("hidden", !show);
@@ -242,6 +263,7 @@ function syncModeSelector() {
   );
   syncQualityRow();
   syncOcrLangRow();
+  syncB8B9Rows();
 }
 
 function switchNav(nav) {
@@ -631,6 +653,12 @@ async function fetchFormatsMetadata() {
   if (Array.isArray(data.ocr_languages) && data.ocr_languages.length) {
     ocrLanguages = data.ocr_languages;
   }
+  if (data.image_max_dim && typeof data.image_max_dim === "object") {
+    maxDimBounds = {
+      min: Number(data.image_max_dim.min) || 100,
+      max: Number(data.image_max_dim.max) || 4096,
+    };
+  }
   if (data.image_quality && typeof data.image_quality === "object") {
     qualityBounds = {
       min: Number(data.image_quality.min) || 10,
@@ -678,6 +706,12 @@ async function runConversion() {
   }
   if (!ocrLangRow.classList.contains("hidden") && ocrLangSelect.value) {
     formData.append("ocr_lang", ocrLangSelect.value);
+  }
+  if (targetFormat === "pdf" && stripMetadataInput.checked) {
+    formData.append("strip_metadata", "true");
+  }
+  if ((targetFormat === "png" || targetFormat === "jpeg") && maxDimInput.value.trim()) {
+    formData.append("max_dim", maxDimInput.value.trim());
   }
   if (hasQueuedPdf() && pdfPasswordInput.value) {
     formData.append("password", pdfPasswordInput.value);

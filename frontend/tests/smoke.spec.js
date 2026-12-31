@@ -103,6 +103,7 @@ async function mockBaseEndpoints(page, { healthAttemptsBeforeOk = 1 } = {}) {
           max_image_pixels: 25000000,
         },
         image_quality: { min: 10, max: 100, default: 85 },
+        image_max_dim: { min: 100, max: 4096 },
         ocr_languages: [
           { id: "eng", label: "English" },
           { id: "hin", label: "Hindi" },
@@ -538,4 +539,58 @@ test("custom output filename and OCR language selector send form fields", async 
   expect(capturedBody).toContain("Hindi Note");
   expect(capturedBody).toContain('name="ocr_lang"');
   expect(capturedBody).toContain("hin");
+});
+
+test("strip PDF metadata and image max dimension controls send form fields", async ({ page }) => {
+  await mockBaseEndpoints(page);
+  const bodies = [];
+  await page.route("**/convert", async (route) => {
+    bodies.push((route.request().postDataBuffer() || Buffer.alloc(0)).toString("latin1"));
+    await route.fulfill({
+      status: 200,
+      contentType: bodies.length === 1 ? "application/pdf" : "image/jpeg",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition":
+          bodies.length === 1
+            ? 'attachment; filename="clean.pdf"'
+            : 'attachment; filename="resized.jpeg"',
+      },
+      body:
+        bodies.length === 1
+          ? Buffer.from("%PDF-1.4\n%%EOF")
+          : Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+
+  await page.locator('#targetFormatPills .pill-btn[data-target="pdf"]').click();
+  await expect(page.locator("#stripMetadataRow")).toBeVisible();
+  await expect(page.locator("#maxDimRow")).toBeHidden();
+  await page.locator("#stripMetadataInput").check();
+  await page.setInputFiles("#fileInput", {
+    name: "doc.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("Downloaded clean.pdf");
+  expect(bodies[0]).toContain('name="strip_metadata"');
+  expect(bodies[0]).toContain("true");
+
+  await page.locator('#targetFormatPills .pill-btn[data-target="jpeg"]').click();
+  await expect(page.locator("#stripMetadataRow")).toBeHidden();
+  await expect(page.locator("#maxDimRow")).toBeVisible();
+  await page.locator("#maxDimInput").fill("640");
+  await page.setInputFiles("#fileInput", {
+    name: "pic.png",
+    mimeType: "image/png",
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  });
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("Downloaded resized.jpeg");
+  expect(bodies[1]).toContain('name="max_dim"');
+  expect(bodies[1]).toContain("640");
 });

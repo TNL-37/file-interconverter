@@ -531,6 +531,27 @@
                   </select>
                 </div>
 
+                <div id="stripMetadataRow" class="strip-metadata-row hidden">
+                  <label class="checkbox-inline" for="stripMetadataInput">
+                    <input id="stripMetadataInput" type="checkbox" />
+                    <span>Strip PDF metadata (Author, Title, Creator)</span>
+                  </label>
+                </div>
+
+                <div id="maxDimRow" class="max-dim-row hidden">
+                  <label class="dock-label" for="maxDimInput">Max Dimension (px):</label>
+                  <input
+                    id="maxDimInput"
+                    class="output-name-input"
+                    type="number"
+                    min="100"
+                    max="4096"
+                    step="1"
+                    placeholder="Original size (100–4096)"
+                    aria-label="Optional maximum image dimension in pixels"
+                  />
+                </div>
+
                 <label class="merge-option">
                   <input id="mergeToggle" type="checkbox" />
                   <span>Merge queued files into a single output</span>
