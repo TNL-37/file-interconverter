@@ -11,11 +11,16 @@ import zipfile
 from flask import Flask, Response, jsonify, request, send_file
 from flask_cors import CORS
 from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
 from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from config import settings
+from rate_limit import (
+    configure_proxy_fix,
+    extract_retry_after_seconds,
+    get_client_ip_from_request,
+    warn_if_memory_storage,
+)
 from converters import (
     ConversionTimeoutError,
     convert_file,
@@ -40,11 +45,21 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = settings.max_content_length_bytes
 CORS(app, origins=list(settings.allowed_origins))
 
+configure_proxy_fix(app, settings.trusted_proxy_count)
+warn_if_memory_storage(settings.ratelimit_storage_uri, logger)
+
+
+def _rate_limit_key() -> str:
+    """Return the trusted-proxy-derived client IP for rate limiting."""
+    return get_client_ip_from_request(request, settings.trusted_proxy_count)
+
+
 limiter = Limiter(
-    get_remote_address,
+    key_func=_rate_limit_key,
     app=app,
     default_limits=[settings.ratelimit_default],
     storage_uri=settings.ratelimit_storage_uri,
+    headers_enabled=True,
 )
 
 _UNSAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
@@ -99,15 +114,21 @@ def handle_large_upload(_err: RequestEntityTooLarge) -> tuple[Response, int]:
 
 
 @app.errorhandler(429)
-def handle_rate_limit(_err: Exception) -> tuple[Response, int]:
-    """Return 429 JSON response when a client exceeds rate limits."""
-    return (
-        jsonify({"error": "Too many requests. Please wait a moment and try again."}),
-        429,
+def handle_rate_limit(err: Exception) -> tuple[Response, int]:
+    """Return 429 JSON response with Retry-After when a client exceeds rate limits."""
+    retry_after = extract_retry_after_seconds(err)
+    resp = jsonify(
+        {
+            "error": "Too many requests. Please wait a moment and try again.",
+            "code": "RATE_LIMITED",
+        }
     )
+    resp.headers["Retry-After"] = str(retry_after)
+    return resp, 429
 
 
 @app.route("/health", methods=["GET"])
+@limiter.exempt
 def health() -> Response:
     """Return service liveness status."""
     return jsonify({"status": "ok"})

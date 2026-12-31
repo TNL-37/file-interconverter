@@ -57,8 +57,8 @@
 | :--- | :--- | :--- |
 | A7 | Done (`19421a8`) | `converters/` package, `config.py`, `GET /formats`, `ConverterSpec` metadata, filename sanitization, 47 passing / 8 skipped regression & format tests |
 | A1 | Done (`3e4e214`) | `frontend/index.html` loads `config.js` before `app.js`; `app.js` reads only `window.APP_CONFIG.API_BASE_URL`, checks `/health` on load; Vercel setup in `README.md` (TODO: confirm live Render URL) |
-| A2 | Done | `validate_zip_archive` in `validators.py` enforces entry count, total uncompressed bytes (declared + streamed), compression ratio (>=64 KB), path traversal, symlinks, encrypted entries, and nested archives (by extension & magic bytes) with `code=ZIP_BOMB`; 17 new unit/API tests |
-| A3 | Missing | `memory://` limiter with `get_remote_address`; no `ProxyFix`, `TRUSTED_PROXY_COUNT`, `RATELIMIT_STORAGE_URI`, startup warning, or `Retry-After` JSON 429 |
+| A2 | Done (`d424f63`) | `validate_zip_archive` + raw header null-byte guard in `validators.py` (entry count, declared & streamed size, ratio >=64 KB, traversal, symlinks, encrypted entries, nested archives) with `code=ZIP_BOMB`; 17 unit/API tests |
+| A3 | Done | `backend/rate_limit.py` adds `ProxyFix` (`TRUSTED_PROXY_COUNT`), right-indexed `X-Forwarded-For` IP derivation, `RATELIMIT_STORAGE_URI` memory-storage startup warning, exempt `/health`, JSON 429 + `Retry-After`; 13 new unit/API tests |
 | A4 | Missing (partial size cap) | `MAX_CONTENT_LENGTH` exists (`80 MB`); missing global deadline, per-file batch try/except + `manifest.json`, `gunicorn.conf.py`, LibreOffice semaphore |
 | A5 | Partial | Unique `-env:UserInstallation` and `TemporaryDirectory` exist; missing `--norestore --nolockcheck --nodefault`, process-group kill, `resource` limits, leak test |
 | A6 | Missing | Error responses return `{"error": "string"}`, not `{"error": {"code": "...", "message": "..."}}` |

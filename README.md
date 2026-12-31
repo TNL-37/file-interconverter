@@ -29,6 +29,7 @@ A full-stack document and image conversion web app supporting single-file conver
 ## Limits & Privacy
 
 - **Limits:** 15 MB per file, 30 pages max per PDF/merge, 5 files max per batch/merge, and 20 conversions/min per IP.
+- **Proxy & Rate-Limit Storage:** Set `TRUSTED_PROXY_COUNT` to the number of reverse proxies in front of Gunicorn (`1` is typically the starting value for Render; increase to `2` if an extra CDN/proxy sits in front, verifying against your real `X-Forwarded-For` hop count). Set `RATELIMIT_STORAGE_URI` to a Redis/Upstash URI in production; omitting it falls back to per-worker `memory://` storage with a startup log warning.
 - **Cold Start:** The backend runs on Render's free tier; the first request after idle periods may take ~40 seconds to wake up.
 - **Privacy:** Uploaded files are processed in memory or ephemeral temporary directories deleted immediately after each request. Application code does not persist files, though standard hosting/platform access logs may retain request metadata.
 
