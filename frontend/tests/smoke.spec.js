@@ -1,0 +1,226 @@
+import { expect, test } from "@playwright/test";
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Expose-Headers":
+    "Content-Disposition, X-Request-ID, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining",
+};
+
+function makeStoredZipWithManifest(manifestObj) {
+  const nameBytes = Buffer.from("manifest.json", "utf-8");
+  const dataBytes = Buffer.from(JSON.stringify(manifestObj), "utf-8");
+
+  const lfh = Buffer.alloc(30);
+  lfh.writeUInt32LE(0x04034b50, 0);
+  lfh.writeUInt16LE(20, 4);
+  lfh.writeUInt32LE(dataBytes.length, 18);
+  lfh.writeUInt32LE(dataBytes.length, 22);
+  lfh.writeUInt16LE(nameBytes.length, 26);
+
+  const cdh = Buffer.alloc(46);
+  cdh.writeUInt32LE(0x02014b50, 0);
+  cdh.writeUInt16LE(20, 4);
+  cdh.writeUInt16LE(20, 6);
+  cdh.writeUInt32LE(dataBytes.length, 20);
+  cdh.writeUInt32LE(dataBytes.length, 24);
+  cdh.writeUInt16LE(nameBytes.length, 28);
+  cdh.writeUInt32LE(0, 42);
+
+  const cdOffset = lfh.length + nameBytes.length + dataBytes.length;
+  const cdSize = cdh.length + nameBytes.length;
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cdSize, 12);
+  eocd.writeUInt32LE(cdOffset, 16);
+
+  return Buffer.concat([lfh, nameBytes, dataBytes, cdh, nameBytes, eocd]);
+}
+
+async function mockBaseEndpoints(page, { healthAttemptsBeforeOk = 1 } = {}) {
+  let healthCalls = 0;
+  await page.route("**/health", async (route) => {
+    healthCalls += 1;
+    if (healthCalls < healthAttemptsBeforeOk) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        headers: CORS_HEADERS,
+        body: JSON.stringify({ error: { code: "SERVICE_BUSY", message: "Starting up" } }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: CORS_HEADERS,
+      body: JSON.stringify({ status: "ok" }),
+    });
+  });
+
+  await page.route("**/formats", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: CORS_HEADERS,
+      body: JSON.stringify({
+        matrix: [
+          {
+            source: "txt",
+            target: "pdf",
+            engine: "reportlab",
+            lossy: false,
+            warning: null,
+          },
+          {
+            source: "pdf",
+            target: "pptx",
+            engine: "pypdfium2 + python-pptx",
+            lossy: true,
+            warning: "PDF → PPTX renders image slides.",
+          },
+        ],
+        limits: {
+          max_file_size_mb: 15,
+          max_batch_files: 5,
+          max_batch_total_mb: 50,
+          max_pdf_pages: 30,
+          max_image_pixels: 25000000,
+        },
+        features: { ocr: true, libreoffice: true, pdf2docx: true },
+      }),
+    });
+  });
+}
+
+test("warm-up health retry, theme persistence, and formats matrix", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  await mockBaseEndpoints(page, { healthAttemptsBeforeOk: 2 });
+  await page.goto("/");
+
+  await expect(page.locator("#healthText")).toHaveText("Ready", { timeout: 10000 });
+
+  await page.locator("#themeLightBtn").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+
+  await page.locator('.nav-tab[data-nav="matrix"]').click();
+  await expect(page.locator("#matrixBody tr")).toHaveCount(2);
+  await expect(page.locator("#matrixBody")).toContainText("TXT → PDF");
+  expect(errors).toEqual([]);
+});
+
+test("convert auto-retries 503 SERVICE_BUSY and updates recent history", async ({ page }) => {
+  await mockBaseEndpoints(page);
+  let convertCalls = 0;
+  await page.route("**/convert", async (route) => {
+    convertCalls += 1;
+    if (convertCalls === 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        headers: { ...CORS_HEADERS, "Retry-After": "1", "X-Request-ID": "req-busy-1" },
+        body: JSON.stringify({ error: { code: "SERVICE_BUSY", message: "Busy" } }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/pdf",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition": 'attachment; filename="note.pdf"',
+        "X-Request-ID": "req-ok-2",
+        "X-RateLimit-Limit": "20",
+        "X-RateLimit-Remaining": "19",
+      },
+      body: Buffer.from("%PDF-1.4\n%%EOF"),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+
+  await page.setInputFiles("#fileInput", {
+    name: "note.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Hello smoke test"),
+  });
+  await page.locator("#convertBtn").click();
+
+  await expect(page.locator("#status")).toContainText("Downloaded note.pdf", { timeout: 10000 });
+  await expect(page.locator("#recentList li")).toHaveCount(1);
+  await expect(page.locator("#rateLimitBadge")).toHaveText("19/20");
+  expect(convertCalls).toBe(2);
+});
+
+test("error envelope reveals Retry button and batch parses manifest.json", async ({ page }) => {
+  await mockBaseEndpoints(page);
+  await page.route("**/convert", async (route) => {
+    await route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      headers: { ...CORS_HEADERS, "X-Request-ID": "req-err-99" },
+      body: JSON.stringify({
+        error: { code: "CONTENT_MISMATCH", message: "Uploaded file is not a valid PDF." },
+      }),
+    });
+  });
+
+  const manifestZip = makeStoredZipWithManifest({
+    target_format: "pdf",
+    total: 2,
+    succeeded: 1,
+    failed: 1,
+    items: [
+      { index: 1, input_name: "a.txt", output_file: "a.pdf", status: "ok", error_code: null },
+      {
+        index: 2,
+        input_name: "bad.pdf",
+        output_file: null,
+        status: "error",
+        error_code: "CONTENT_MISMATCH",
+        message: "Not a valid PDF.",
+      },
+    ],
+  });
+  await page.route("**/convert-batch", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/zip",
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Disposition": 'attachment; filename="converted_pdfs.zip"',
+      },
+      body: manifestZip,
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+
+  await page.setInputFiles("#fileInput", {
+    name: "fake.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("nope"),
+  });
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#status")).toContainText("req-err-99");
+  await expect(page.locator("#retryBtn")).toBeVisible();
+
+  await page.locator('.nav-tab[data-nav="batch"]').click();
+  await page.setInputFiles("#fileInput", [
+    { name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("ok") },
+    { name: "bad.pdf", mimeType: "application/pdf", buffer: Buffer.from("bad") },
+  ]);
+  await page.locator("#convertBtn").click();
+
+  await expect(page.locator("#manifestPanel")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator("#manifestSummary")).toContainText("1 succeeded · 1 failed");
+  await expect(page.locator("#manifestItems li")).toHaveCount(2);
+});

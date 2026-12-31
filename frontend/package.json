@@ -1,0 +1,20 @@
+{
+  "name": "file-interconverter-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{js,mjs,css,html,json}\"",
+    "format:check": "prettier --check \"**/*.{js,mjs,css,html,json}\"",
+    "check": "node --check config.js && node --check app.js && npm run lint && npm run format:check",
+    "test:e2e": "playwright test",
+    "serve": "node tests/static-server.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3"
+  }
+}

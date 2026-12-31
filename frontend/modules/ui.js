@@ -1,0 +1,217 @@
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+export function getExt(name) {
+  const ext = (
+    String(name || "")
+      .split(".")
+      .pop() || ""
+  ).toLowerCase();
+  return ext === "jpg" ? "jpeg" : ext;
+}
+
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0.0 MB";
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function badgeClassForFormat(fmt) {
+  const known = ["pdf", "docx", "pptx", "png", "jpeg", "txt"];
+  return known.includes(fmt) ? `fmt-${fmt}` : "fmt-txt";
+}
+
+function makeSvgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+  return el;
+}
+
+export function createSvgIcon(kind) {
+  const svg = makeSvgEl("svg", {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "2",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  });
+
+  if (kind === "download") {
+    svg.appendChild(makeSvgEl("path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }));
+    svg.appendChild(makeSvgEl("polyline", { points: "7 10 12 15 17 10" }));
+    svg.appendChild(makeSvgEl("line", { x1: "12", y1: "15", x2: "12", y2: "3" }));
+  } else {
+    svg.appendChild(makeSvgEl("polyline", { points: "3 6 5 6 21 6" }));
+    svg.appendChild(makeSvgEl("path", { d: "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" }));
+    svg.appendChild(makeSvgEl("path", { d: "M10 11v6" }));
+    svg.appendChild(makeSvgEl("path", { d: "M14 11v6" }));
+    svg.appendChild(makeSvgEl("path", { d: "M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" }));
+  }
+  return svg;
+}
+
+export function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function renderMatrixRows(matrixBody, matrixRows, matrixFilter, onPickTarget) {
+  matrixBody.replaceChildren();
+  if (!matrixRows.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.className = "muted-cell";
+    td.textContent = "Matrix unavailable right now. Check backend connection and retry.";
+    tr.appendChild(td);
+    matrixBody.appendChild(tr);
+    return;
+  }
+
+  const filtered =
+    matrixFilter === "all"
+      ? matrixRows
+      : matrixRows.filter((r) => r.source === matrixFilter || r.target === matrixFilter);
+
+  filtered.forEach((row) => {
+    const tr = document.createElement("tr");
+
+    const tdPair = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "matrix-row-btn";
+    btn.textContent = `${row.source.toUpperCase()} → ${row.target.toUpperCase()}`;
+    btn.addEventListener("click", () => onPickTarget(row.target));
+    tdPair.appendChild(btn);
+    tr.appendChild(tdPair);
+
+    const tdEngine = document.createElement("td");
+    tdEngine.textContent = row.engine;
+    tr.appendChild(tdEngine);
+
+    const tdFidelity = document.createElement("td");
+    const badge = document.createElement("span");
+    badge.className = row.lossy ? "badge-lossy" : "badge-ok";
+    badge.textContent = row.lossy ? "Lossy" : "Lossless";
+    tdFidelity.appendChild(badge);
+    tr.appendChild(tdFidelity);
+
+    const tdNote = document.createElement("td");
+    tdNote.textContent = row.warning || "Preserves layout/content where supported.";
+    tr.appendChild(tdNote);
+
+    matrixBody.appendChild(tr);
+  });
+}
+
+export function renderLimitCards(container, limits, features) {
+  container.replaceChildren();
+  const cards = [
+    ["Max File Size", `${limits.maxFileSizeMb} MB`],
+    ["Max Batch / Merge Files", `${limits.maxBatchFiles} files`],
+    ["Max Combined Upload", `${limits.maxBatchTotalMb} MB`],
+    ["Max PDF Pages", `${limits.maxPdfPages} pages`],
+    ["Max Image Pixels", `${(limits.maxImagePixels / 1_000_000).toFixed(0)} MP`],
+    ["OCR Engine", features.ocr ? "Enabled" : "Disabled"],
+    ["LibreOffice", features.libreoffice ? "Enabled" : "Disabled"],
+    ["PDF → DOCX", features.pdf2docx ? "Enabled" : "Disabled"],
+  ];
+
+  cards.forEach(([label, value]) => {
+    const div = document.createElement("div");
+    div.className = "limit-card";
+    const sm = document.createElement("small");
+    sm.textContent = label;
+    const st = document.createElement("strong");
+    st.textContent = value;
+    div.appendChild(sm);
+    div.appendChild(st);
+    container.appendChild(div);
+  });
+}
+
+export function renderHistoryItems(recentList, emptyState, clearBtn, items) {
+  recentList.replaceChildren();
+  emptyState.classList.toggle("hidden", items.length > 0);
+  clearBtn.classList.toggle("hidden", items.length === 0);
+
+  items.forEach((item) => {
+    const li = document.createElement("li");
+    li.className = "recent-card";
+
+    const badge = document.createElement("div");
+    badge.className = `recent-badge ${badgeClassForFormat(item.fmt)}`;
+    badge.textContent = String(item.fmt || "zip")
+      .toUpperCase()
+      .slice(0, 4);
+    li.appendChild(badge);
+
+    const meta = document.createElement("div");
+    meta.className = "recent-meta";
+    const title = document.createElement("strong");
+    title.textContent = item.filename;
+    const sub = document.createElement("small");
+    sub.textContent = item.ok
+      ? `${formatBytes(item.size)} · ${item.time}`
+      : `${item.note} · ${item.time}`;
+    meta.appendChild(title);
+    meta.appendChild(sub);
+    li.appendChild(meta);
+
+    if (item.ok && item.blob) {
+      const dl = document.createElement("button");
+      dl.type = "button";
+      dl.className = "icon-btn";
+      dl.setAttribute("aria-label", `Download ${item.filename}`);
+      dl.appendChild(createSvgIcon("download"));
+      dl.addEventListener("click", () => triggerBlobDownload(item.blob, item.filename));
+      li.appendChild(dl);
+    }
+
+    recentList.appendChild(li);
+  });
+}
+
+export function renderManifestView(panel, summaryEl, listEl, manifest) {
+  if (!manifest || !Array.isArray(manifest.items)) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  summaryEl.textContent = `${manifest.succeeded} succeeded · ${manifest.failed} failed · ${manifest.total} total → ${String(manifest.target_format || "").toUpperCase()}`;
+  listEl.replaceChildren();
+
+  manifest.items.forEach((entry) => {
+    const li = document.createElement("li");
+    li.className = "manifest-item";
+
+    const top = document.createElement("div");
+    top.className = "manifest-item-top";
+    const name = document.createElement("span");
+    name.className = "manifest-item-name";
+    name.textContent = entry.output_file || entry.input_name || `Item ${entry.index}`;
+    const pill = document.createElement("span");
+    pill.className = entry.status === "ok" ? "badge-ok" : "badge-err";
+    pill.textContent = entry.status === "ok" ? "OK" : entry.error_code || "ERROR";
+    top.appendChild(name);
+    top.appendChild(pill);
+    li.appendChild(top);
+
+    if (entry.message) {
+      const msg = document.createElement("small");
+      msg.className = "file-status-text error";
+      msg.textContent = entry.message;
+      li.appendChild(msg);
+    }
+    listEl.appendChild(li);
+  });
+}

@@ -16,7 +16,12 @@ html[data-theme="dark"] {
   --indigo: #6366f1;
   --purple: #a855f7;
   --grad-primary: linear-gradient(135deg, #22d3ee 0%, #6366f1 52%, #a855f7 100%);
-  --grad-dropzone: linear-gradient(135deg, rgba(34, 211, 238, 0.12) 0%, rgba(99, 102, 241, 0.10) 50%, rgba(168, 85, 247, 0.14) 100%);
+  --grad-dropzone: linear-gradient(
+    135deg,
+    rgba(34, 211, 238, 0.12) 0%,
+    rgba(99, 102, 241, 0.1) 50%,
+    rgba(168, 85, 247, 0.14) 100%
+  );
   --ok: #22c55e;
   --ok-bg: rgba(34, 197, 94, 0.14);
   --warn: #f59e0b;
@@ -47,7 +52,12 @@ html[data-theme="light"] {
   --indigo: #4f46e5;
   --purple: #7c3aed;
   --grad-primary: linear-gradient(135deg, #0891b2 0%, #4f46e5 55%, #7c3aed 100%);
-  --grad-dropzone: linear-gradient(135deg, rgba(8, 145, 178, 0.07) 0%, rgba(79, 70, 229, 0.06) 50%, rgba(124, 58, 237, 0.08) 100%);
+  --grad-dropzone: linear-gradient(
+    135deg,
+    rgba(8, 145, 178, 0.07) 0%,
+    rgba(79, 70, 229, 0.06) 50%,
+    rgba(124, 58, 237, 0.08) 100%
+  );
   --ok: #15803d;
   --ok-bg: rgba(22, 163, 74, 0.12);
   --warn: #d97706;
@@ -74,13 +84,21 @@ body {
   padding: 0;
   min-height: 100%;
   width: 100%;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    Inter,
+    sans-serif;
   background-color: var(--bg);
   background-image:
     radial-gradient(circle at 12% 10%, var(--bg-glow-1), transparent 36%),
     radial-gradient(circle at 88% 85%, var(--bg-glow-2), transparent 38%);
   color: var(--text);
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
 }
 
 button,
@@ -189,7 +207,9 @@ input:focus-visible {
   border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .nav-tab:hover {
@@ -230,7 +250,9 @@ input:focus-visible {
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .health-pill:hover {
@@ -271,8 +293,13 @@ input:focus-visible {
 }
 
 @keyframes pulseDot {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 /* Segmented Dark/Light Toggle */
@@ -298,7 +325,9 @@ input:focus-visible {
   padding: 0.35rem 0.68rem;
   border-radius: 999px;
   cursor: pointer;
-  transition: background 0.18s ease, color 0.18s ease;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
 }
 
 .theme-btn svg {
@@ -390,7 +419,10 @@ input:focus-visible {
   background: var(--surface-2);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.15s ease;
 }
 
 .mode-card:hover {
@@ -419,9 +451,15 @@ input:focus-visible {
   height: 19px;
 }
 
-.grad-blue { background: linear-gradient(135deg, #38bdf8, #4f46e5); }
-.grad-cyan { background: linear-gradient(135deg, #22d3ee, #0284c7); }
-.grad-purple { background: linear-gradient(135deg, #6366f1, #a855f7); }
+.grad-blue {
+  background: linear-gradient(135deg, #38bdf8, #4f46e5);
+}
+.grad-cyan {
+  background: linear-gradient(135deg, #22d3ee, #0284c7);
+}
+.grad-purple {
+  background: linear-gradient(135deg, #6366f1, #a855f7);
+}
 
 .mode-meta {
   display: flex;
@@ -563,8 +601,12 @@ input:focus-visible {
 }
 
 @keyframes slideProgress {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(260%); }
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
 }
 
 /* Center Workspace */
@@ -612,7 +654,10 @@ input:focus-visible {
   text-align: center;
   background: var(--grad-dropzone);
   cursor: pointer;
-  transition: border-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    transform 0.15s ease,
+    box-shadow 0.2s ease;
 }
 
 .dropzone:hover,
@@ -747,12 +792,24 @@ input:focus-visible {
   flex-shrink: 0;
 }
 
-.fmt-pdf { background: linear-gradient(135deg, #ef4444, #b91c1c); }
-.fmt-docx { background: linear-gradient(135deg, #3b82f6, #1d4ed8); }
-.fmt-pptx { background: linear-gradient(135deg, #f97316, #c2410c); }
-.fmt-png { background: linear-gradient(135deg, #a855f7, #6d28d9); }
-.fmt-jpeg { background: linear-gradient(135deg, #10b981, #047857); }
-.fmt-txt { background: linear-gradient(135deg, #64748b, #334155); }
+.fmt-pdf {
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+}
+.fmt-docx {
+  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+}
+.fmt-pptx {
+  background: linear-gradient(135deg, #f97316, #c2410c);
+}
+.fmt-png {
+  background: linear-gradient(135deg, #a855f7, #6d28d9);
+}
+.fmt-jpeg {
+  background: linear-gradient(135deg, #10b981, #047857);
+}
+.fmt-txt {
+  background: linear-gradient(135deg, #64748b, #334155);
+}
 
 .file-info {
   min-width: 0;
@@ -787,8 +844,12 @@ input:focus-visible {
   color: var(--muted);
 }
 
-.file-status-text.ok { color: var(--ok); }
-.file-status-text.error { color: var(--danger-text); }
+.file-status-text.ok {
+  color: var(--ok);
+}
+.file-status-text.error {
+  color: var(--danger-text);
+}
 
 .file-route-pill {
   font-size: 0.72rem;
@@ -964,7 +1025,10 @@ input:focus-visible {
   text-transform: uppercase;
   cursor: pointer;
   box-shadow: 0 8px 22px rgba(99, 102, 241, 0.34);
-  transition: transform 0.12s ease, opacity 0.15s ease, filter 0.15s ease;
+  transition:
+    transform 0.12s ease,
+    opacity 0.15s ease,
+    filter 0.15s ease;
 }
 
 .btn-primary:hover:not(:disabled) {
