@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+import logging
 import os
 import tempfile
 
@@ -16,6 +17,7 @@ from converters.office import images_to_docx
 from validators import ValidationError
 
 MIME_PDF = "application/pdf"
+logger = logging.getLogger("file-interconverter")
 
 
 def render_pdf_pages(pdf_bytes: bytes, scale: float | None = None) -> list[Image.Image]:
@@ -48,7 +50,11 @@ def pdf_to_docx(pdf_bytes: bytes) -> bytes:
 
             with open(docx_path, "rb") as f:
                 return f.read()
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "pdf_to_docx_fallback",
+            extra={"event": {"error_type": type(exc).__name__}},
+        )
         return images_to_docx(
             render_pdf_pages(pdf_bytes, scale=settings.pdf_render_scale)
         )

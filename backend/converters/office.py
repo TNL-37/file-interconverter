@@ -20,12 +20,13 @@ from typing import Any
 import uuid
 
 from docx import Document
-from docx.shared import Inches
+from docx.shared import Emu, Inches
 from PIL import Image
 from pptx import Presentation
-from pptx.util import Inches as PptxInches
+from pptx.util import Emu as PptxEmu, Inches as PptxInches
 
 from config import settings
+from validators import ValidationError
 
 try:
     import resource as _resource_mod
@@ -297,21 +298,44 @@ def convert_with_libreoffice(
 
 
 def images_to_docx(images: list[Image.Image]) -> bytes:
-    """Embed images into a DOCX document, scaling each image to fit page width."""
+    """Embed images into a DOCX document, fitting each within page width and height."""
     doc = Document()
-    max_width = Inches(6.2)
+    section = doc.sections[0]
+    buffer_emu = int(Inches(0.1))
+    max_width = max(
+        int(Inches(1.0)),
+        int(section.page_width)
+        - int(section.left_margin)
+        - int(section.right_margin)
+        - buffer_emu,
+    )
+    max_height = max(
+        int(Inches(1.0)),
+        int(section.page_height)
+        - int(section.top_margin)
+        - int(section.bottom_margin)
+        - buffer_emu,
+    )
+
     for img in images:
+        safe_w = max(1, img.size[0])
+        safe_h = max(1, img.size[1])
+        scale = min(max_width / safe_w, max_height / safe_h)
+        target_w = max(1, int(round(safe_w * scale)))
+        target_h = max(1, int(round(safe_h * scale)))
+
         img_buf = BytesIO()
         img.save(img_buf, format="PNG")
         img_buf.seek(0)
-        doc.add_picture(img_buf, width=max_width)
+        doc.add_picture(img_buf, width=Emu(target_w), height=Emu(target_h))
+
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()
 
 
 def images_to_pptx(images: list[Image.Image]) -> bytes:
-    """Place each image onto a slide sized to match the first image's aspect ratio."""
+    """Place each image proportionally centered inside the PPTX slide canvas."""
     prs = Presentation()
     if images:
         w, h = images[0].size
@@ -319,14 +343,29 @@ def images_to_pptx(images: list[Image.Image]) -> bytes:
         prs.slide_width = PptxInches(10)
         prs.slide_height = PptxInches(10 * ratio)
 
+    slide_w = int(prs.slide_width)
+    slide_h = int(prs.slide_height)
     blank_layout = prs.slide_layouts[6]
+
     for img in images:
         slide = prs.slides.add_slide(blank_layout)
+        safe_w = max(1, img.size[0])
+        safe_h = max(1, img.size[1])
+        scale = min(slide_w / safe_w, slide_h / safe_h)
+        pic_w = max(1, int(round(safe_w * scale)))
+        pic_h = max(1, int(round(safe_h * scale)))
+        left = (slide_w - pic_w) // 2
+        top = (slide_h - pic_h) // 2
+
         img_buf = BytesIO()
         img.save(img_buf, format="PNG")
         img_buf.seek(0)
         slide.shapes.add_picture(
-            img_buf, 0, 0, width=prs.slide_width, height=prs.slide_height
+            img_buf,
+            PptxEmu(left),
+            PptxEmu(top),
+            width=PptxEmu(pic_w),
+            height=PptxEmu(pic_h),
         )
 
     buf = BytesIO()
@@ -344,8 +383,13 @@ def text_to_docx(text: str) -> bytes:
     return buf.getvalue()
 
 
-def text_to_pptx(text: str, max_chars: int = 550) -> bytes:
-    """Split text along paragraph/word boundaries into presentation slides."""
+def text_to_pptx(
+    text: str,
+    max_chars: int = 550,
+    max_slides: int | None = None,
+) -> bytes:
+    """Split text along paragraph/word boundaries into slides, enforcing slide cap."""
+    limit = max_slides if max_slides is not None else settings.max_txt_slides
     prs = Presentation()
     layout = prs.slide_layouts[1]
 
@@ -368,6 +412,12 @@ def text_to_pptx(text: str, max_chars: int = 550) -> bytes:
 
     if current or not slides_content:
         slides_content.append(current)
+
+    if len(slides_content) > limit:
+        raise ValidationError(
+            f"Text exceeds the maximum limit of {limit} slides.",
+            code="VALIDATION_ERROR",
+        )
 
     for idx, content in enumerate(slides_content, 1):
         slide = prs.slides.add_slide(layout)

@@ -1,17 +1,50 @@
-"""Image conversion and multi-page image packing helpers."""
+"""Image conversion, orientation normalization, and multi-page packing helpers."""
 
 from __future__ import annotations
 
 from io import BytesIO
 import zipfile
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from validators import ValidationError
 
 MIME_PNG = "image/png"
 MIME_JPEG = "image/jpeg"
 MIME_PDF = "application/pdf"
+WHITE_RGB = (255, 255, 255)
+
+
+def apply_exif_orientation(img: Image.Image) -> Image.Image:
+    """Apply EXIF orientation metadata to pixels so output images are upright."""
+    try:
+        return ImageOps.exif_transpose(img)
+    except Exception:
+        return img
+
+
+def load_oriented_image(file_bytes: bytes) -> Image.Image:
+    """Open image bytes, apply EXIF auto-transpose, and return a detached copy."""
+    with Image.open(BytesIO(file_bytes)) as opened:
+        oriented = apply_exif_orientation(opened)
+        return oriented.copy()
+
+
+def flatten_to_rgb(
+    img: Image.Image,
+    background: tuple[int, int, int] = WHITE_RGB,
+) -> Image.Image:
+    """Convert any image to RGB, compositing transparency onto a solid background."""
+    if img.mode == "RGB":
+        return img
+    has_alpha = img.mode in ("RGBA", "LA", "PA") or (
+        img.mode == "P" and "transparency" in img.info
+    )
+    if has_alpha:
+        rgba = img.convert("RGBA")
+        canvas = Image.new("RGBA", rgba.size, (*background, 255))
+        return Image.alpha_composite(canvas, rgba).convert("RGB")
+    return img.convert("RGB")
 
 
 def pack_images(
@@ -22,7 +55,7 @@ def pack_images(
     mime = MIME_JPEG if target == "jpeg" else MIME_PNG
 
     if len(images) == 1:
-        img = images[0].convert("RGB") if fmt == "JPEG" else images[0]
+        img = flatten_to_rgb(images[0]) if fmt == "JPEG" else images[0]
         buf = BytesIO()
         img.save(buf, format=fmt)
         return buf.getvalue(), f"{base_name}.{target}", mime
@@ -30,7 +63,7 @@ def pack_images(
     zip_buf = BytesIO()
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for idx, img in enumerate(images, 1):
-            out_img = img.convert("RGB") if fmt == "JPEG" else img
+            out_img = flatten_to_rgb(img) if fmt == "JPEG" else img
             img_buf = BytesIO()
             out_img.save(img_buf, format=fmt)
             zf.writestr(f"{base_name}_page_{idx}.{target}", img_buf.getvalue())
@@ -43,12 +76,12 @@ def convert_image_bytes(
     """Convert an image input to PNG, JPEG, or a single-page PDF."""
     if target not in ("png", "jpeg", "pdf"):
         raise ValidationError(f"Unsupported image target format: {target}")
-    with Image.open(BytesIO(file_bytes)) as img:
-        if target in ("jpeg", "pdf") and img.mode in ("RGBA", "P"):
-            img = img.convert("RGB")
-        buf = BytesIO()
-        fmt = "JPEG" if target == "jpeg" else target.upper()
-        img.save(buf, format=fmt)
+    img = load_oriented_image(file_bytes)
+    if target in ("jpeg", "pdf"):
+        img = flatten_to_rgb(img)
+    buf = BytesIO()
+    fmt = "JPEG" if target == "jpeg" else target.upper()
+    img.save(buf, format=fmt)
     mime = {
         "png": MIME_PNG,
         "jpeg": MIME_JPEG,

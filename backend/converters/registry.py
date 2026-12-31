@@ -11,7 +11,7 @@ from PIL import Image
 from pypdf import PdfWriter
 
 from config import settings
-from converters.image import convert_image_bytes, pack_images
+from converters.image import convert_image_bytes, load_oriented_image, pack_images
 from converters.office import (
     check_deadline,
     MIME_DOCX,
@@ -48,16 +48,14 @@ class ConverterSpec:
 def _img_to_docx(
     file_bytes: bytes, base_name: str, _target: str
 ) -> tuple[bytes, str, str]:
-    with Image.open(BytesIO(file_bytes)) as img:
-        data = images_to_docx([img.copy()])
+    data = images_to_docx([load_oriented_image(file_bytes)])
     return data, f"{base_name}.docx", MIME_DOCX
 
 
 def _img_to_pptx(
     file_bytes: bytes, base_name: str, _target: str
 ) -> tuple[bytes, str, str]:
-    with Image.open(BytesIO(file_bytes)) as img:
-        data = images_to_pptx([img.copy()])
+    data = images_to_pptx([load_oriented_image(file_bytes)])
     return data, f"{base_name}.pptx", MIME_PPTX
 
 
@@ -360,8 +358,7 @@ def merge_files(
         for file_bytes, source, _ in items:
             check_deadline("Merge exceeded time budget. Try fewer or smaller files.")
             if source in ("png", "jpeg"):
-                with Image.open(BytesIO(file_bytes)) as img:
-                    all_images.append(img.copy())
+                all_images.append(load_oriented_image(file_bytes))
             else:
                 pdf_bytes = _to_pdf_bytes(file_bytes, source)
                 all_images.extend(

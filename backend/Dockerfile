@@ -10,6 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice \
     fonts-dejavu \
     fonts-liberation \
+    fonts-lohit-deva \
     tesseract-ocr \
     curl \
     && rm -rf /var/lib/apt/lists/*
