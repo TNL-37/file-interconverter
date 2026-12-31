@@ -32,7 +32,7 @@ def _env_int(name: str, default: int, min_value: int = 0) -> int:
         return default
 
 
-def _env_float(name: str, default: float, min_value: float = 0.1) -> float:
+def _env_float(name: str, default: float, min_value: float = 0.0) -> float:
     """Read a floating-point environment variable with a fallback and lower bound."""
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -77,6 +77,7 @@ class Config:
     supported_formats: tuple[str, ...]
     max_file_size_mb: int
     max_batch_files: int
+    max_batch_total_mb: int
     max_request_overhead_mb: int
     max_pdf_pages: int
     max_image_pixels: int
@@ -84,7 +85,10 @@ class Config:
     max_zip_uncompressed_mb: int
     max_zip_compression_ratio: int
     libreoffice_timeout_sec: int
+    libreoffice_acquire_timeout_sec: float
+    libreoffice_retry_after_sec: int
     batch_budget_sec: int
+    merge_budget_sec: int
     max_concurrent_libreoffice: int
     pdf_render_scale: float
     max_txt_slides: int
@@ -108,12 +112,15 @@ class Config:
         return self.max_file_size_mb * 1024 * 1024
 
     @property
+    def max_batch_total_bytes(self) -> int:
+        """Maximum combined upload size allowed for a batch or merge request."""
+        return self.max_batch_total_mb * 1024 * 1024
+
+    @property
     def max_content_length_bytes(self) -> int:
         """Maximum allowed HTTP request payload size in bytes."""
-        return (
-            self.max_batch_files * self.max_file_size_bytes
-            + self.max_request_overhead_mb * 1024 * 1024
-        )
+        payload_cap = max(self.max_file_size_bytes, self.max_batch_total_bytes)
+        return payload_cap + self.max_request_overhead_mb * 1024 * 1024
 
     @property
     def max_zip_uncompressed_bytes(self) -> int:
@@ -127,6 +134,8 @@ class Config:
             "max_file_size_mb": self.max_file_size_mb,
             "max_pdf_pages": self.max_pdf_pages,
             "max_batch_files": self.max_batch_files,
+            "max_batch_total_bytes": self.max_batch_total_bytes,
+            "max_batch_total_mb": self.max_batch_total_mb,
             "max_image_pixels": self.max_image_pixels,
         }
 
@@ -145,6 +154,7 @@ class Config:
             supported_formats=DEFAULT_SUPPORTED_FORMATS,
             max_file_size_mb=_env_int("MAX_FILE_SIZE_MB", 15, min_value=1),
             max_batch_files=_env_int("MAX_BATCH_FILES", 5, min_value=1),
+            max_batch_total_mb=_env_int("MAX_BATCH_TOTAL_MB", 50, min_value=1),
             max_request_overhead_mb=_env_int("MAX_REQUEST_OVERHEAD_MB", 5, min_value=1),
             max_pdf_pages=_env_int("MAX_PDF_PAGES", 30, min_value=1),
             max_image_pixels=_env_int("MAX_IMAGE_PIXELS", 25_000_000, min_value=1000),
@@ -158,7 +168,14 @@ class Config:
             libreoffice_timeout_sec=_env_int(
                 "LIBREOFFICE_TIMEOUT_SEC", 90, min_value=5
             ),
-            batch_budget_sec=_env_int("BATCH_BUDGET_SEC", 100, min_value=10),
+            libreoffice_acquire_timeout_sec=_env_float(
+                "LIBREOFFICE_ACQUIRE_TIMEOUT_SEC", 5.0, min_value=0.0
+            ),
+            libreoffice_retry_after_sec=_env_int(
+                "LIBREOFFICE_RETRY_AFTER_SEC", 10, min_value=1
+            ),
+            batch_budget_sec=_env_int("BATCH_BUDGET_SEC", 100, min_value=1),
+            merge_budget_sec=_env_int("MERGE_BUDGET_SEC", 100, min_value=1),
             max_concurrent_libreoffice=_env_int(
                 "MAX_CONCURRENT_LIBREOFFICE", 1, min_value=1
             ),

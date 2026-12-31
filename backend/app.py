@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from io import BytesIO
+import json
 import logging
 import re
 import time
+from typing import Any
 import zipfile
 
 from flask import Flask, Response, jsonify, request, send_file
@@ -15,20 +17,21 @@ from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from config import settings
+from converters import (
+    ConversionTimeoutError,
+    ServiceBusyError,
+    conversion_deadline,
+    convert_file,
+    get_formats_payload,
+    merge_files,
+)
 from rate_limit import (
     configure_proxy_fix,
     extract_retry_after_seconds,
     get_client_ip_from_request,
     warn_if_memory_storage,
 )
-from converters import (
-    ConversionTimeoutError,
-    convert_file,
-    get_formats_payload,
-    merge_files,
-)
 from validators import (
-    MAX_BATCH_FILES,
     SUPPORTED_FORMATS,
     ValidationError,
     normalize_ext,
@@ -59,8 +62,20 @@ limiter = Limiter(
     app=app,
     default_limits=[settings.ratelimit_default],
     storage_uri=settings.ratelimit_storage_uri,
-    headers_enabled=True,
+    headers_enabled=False,
 )
+
+
+@app.after_request
+def attach_rate_limit_headers(response: Response) -> Response:
+    """Attach X-RateLimit-* headers without overwriting Retry-After on 200/503."""
+    current = limiter.current_limit
+    if current is not None:
+        response.headers.setdefault("X-RateLimit-Limit", str(current.limit.amount))
+        response.headers.setdefault("X-RateLimit-Remaining", str(current.remaining))
+        response.headers.setdefault("X-RateLimit-Reset", str(current.reset_at))
+    return response
+
 
 _UNSAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
 _UNSAFE_EXT_RE = re.compile(r"[^A-Za-z0-9]+")
@@ -97,20 +112,86 @@ def build_response(data: bytes, filename: str, mimetype: str) -> Response:
     return resp
 
 
-def _parse_and_validate_upload(file_storage: FileStorage) -> tuple[bytes, str, str]:
+def _busy_response(exc: ServiceBusyError) -> tuple[Response, int]:
+    """Return a 503 JSON response with Retry-After when converters are saturated."""
+    resp = jsonify({"error": str(exc), "code": "SERVICE_BUSY"})
+    resp.headers["Retry-After"] = str(exc.retry_after)
+    return resp, 503
+
+
+def _read_bounded_bytes(file_storage: FileStorage, max_bytes: int) -> bytes:
+    """Read up to max_bytes + 1 from an uploaded stream to enforce caps early."""
+    return file_storage.read(max_bytes + 1)
+
+
+def _parse_and_validate_upload(
+    file_storage: FileStorage,
+    pre_read_bytes: bytes | None = None,
+) -> tuple[bytes, str, str]:
     """Read and validate an uploaded FileStorage object."""
     if not file_storage.filename or "." not in file_storage.filename:
-        raise ValidationError("Invalid filename.")
+        raise ValidationError("Invalid filename.", code="CONTENT_MISMATCH")
     base_name, raw_ext = file_storage.filename.rsplit(".", 1)
-    file_bytes = file_storage.read()
+    file_bytes = (
+        pre_read_bytes
+        if pre_read_bytes is not None
+        else _read_bounded_bytes(file_storage, settings.max_file_size_bytes)
+    )
     source = validate_file_content(file_bytes, raw_ext)
     return file_bytes, source, base_name
+
+
+def _read_multi_uploads(
+    files: list[FileStorage],
+) -> tuple[list[tuple[FileStorage, bytes]], bool]:
+    """Read multiple uploads while enforcing the combined byte budget.
+
+    Returns ``(entries, exceeded_total_cap)``.
+    """
+    entries: list[tuple[FileStorage, bytes]] = []
+    total_bytes = 0
+    for f in files:
+        chunk = _read_bounded_bytes(f, settings.max_file_size_bytes)
+        total_bytes += len(chunk)
+        if total_bytes > settings.max_batch_total_bytes:
+            return [], True
+        entries.append((f, chunk))
+    return entries, False
+
+
+def _make_manifest_item(
+    index: int,
+    input_name: str,
+    source_format: str | None,
+    output_file: str | None,
+    status: str,
+    error_code: str | None = None,
+    message: str | None = None,
+) -> dict[str, Any]:
+    """Create a structured batch manifest entry."""
+    return {
+        "index": index,
+        "input_name": input_name,
+        "source_format": source_format,
+        "output_file": output_file,
+        "status": status,
+        "error_code": error_code,
+        "message": message,
+    }
 
 
 @app.errorhandler(RequestEntityTooLarge)
 def handle_large_upload(_err: RequestEntityTooLarge) -> tuple[Response, int]:
     """Return 413 JSON response when the request payload exceeds limits."""
-    return jsonify({"error": "Upload exceeds the maximum allowed size."}), 413
+    return (
+        jsonify(
+            {
+                "error": "Upload exceeds the maximum allowed size.",
+                "code": "FILE_TOO_LARGE",
+            }
+        ),
+        413,
+    )
 
 
 @app.errorhandler(429)
@@ -146,11 +227,19 @@ def formats() -> Response:
 def convert() -> Response | tuple[Response, int]:
     """Validate and convert a single uploaded file into the target format."""
     if "file" not in request.files:
-        return jsonify({"error": "No file uploaded."}), 400
+        return jsonify({"error": "No file uploaded.", "code": "VALIDATION_ERROR"}), 400
 
     target = normalize_ext(request.form.get("target_format", ""))
     if target not in SUPPORTED_FORMATS:
-        return jsonify({"error": f"Unsupported target format: {target}"}), 400
+        return (
+            jsonify(
+                {
+                    "error": f"Unsupported target format: {target}",
+                    "code": "UNSUPPORTED_FORMAT",
+                }
+            ),
+            400,
+        )
 
     start = time.perf_counter()
     try:
@@ -165,64 +254,195 @@ def convert() -> Response | tuple[Response, int]:
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
         return jsonify({"error": str(exc), "code": exc.code}), 400
+    except ServiceBusyError as exc:
+        logger.warning("convert service_busy")
+        return _busy_response(exc)
     except ConversionTimeoutError as exc:
-        logger.warning("convert timeout: %s", exc)
-        return jsonify({"error": str(exc)}), 504
+        logger.warning("convert timeout")
+        return jsonify({"error": str(exc), "code": "TIMEOUT"}), 504
     except Exception:
         logger.exception("convert failed unexpectedly")
-        return jsonify({"error": "Conversion failed due to an internal error."}), 500
+        return (
+            jsonify(
+                {
+                    "error": "Conversion failed due to an internal error.",
+                    "code": "CONVERSION_FAILED",
+                }
+            ),
+            500,
+        )
 
 
 @app.route("/convert-batch", methods=["POST"])
 @limiter.limit(settings.ratelimit_batch)
 def convert_batch() -> Response | tuple[Response, int]:
-    """Validate and convert multiple files into a single ZIP archive."""
+    """Convert multiple files into a ZIP with successful outputs and manifest.json."""
     files = request.files.getlist("files")
     if not files:
-        return jsonify({"error": "No files uploaded."}), 400
-    if len(files) > MAX_BATCH_FILES:
+        return jsonify({"error": "No files uploaded.", "code": "VALIDATION_ERROR"}), 400
+    if len(files) > settings.max_batch_files:
         return (
-            jsonify({"error": f"Maximum {MAX_BATCH_FILES} files allowed per batch."}),
+            jsonify(
+                {
+                    "error": f"Maximum {settings.max_batch_files} files allowed per batch.",
+                    "code": "VALIDATION_ERROR",
+                }
+            ),
             400,
         )
 
     target = normalize_ext(request.form.get("target_format", ""))
     if target not in SUPPORTED_FORMATS:
-        return jsonify({"error": f"Unsupported target format: {target}"}), 400
+        return (
+            jsonify(
+                {
+                    "error": f"Unsupported target format: {target}",
+                    "code": "UNSUPPORTED_FORMAT",
+                }
+            ),
+            400,
+        )
+
+    uploads, exceeded = _read_multi_uploads(files)
+    if exceeded:
+        return (
+            jsonify(
+                {
+                    "error": (
+                        "Total upload exceeds the "
+                        f"{settings.max_batch_total_mb} MB batch limit."
+                    ),
+                    "code": "FILE_TOO_LARGE",
+                }
+            ),
+            413,
+        )
 
     start = time.perf_counter()
-    try:
-        zip_buf = BytesIO()
-        used_names: set[str] = set()
-        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for idx, f in enumerate(files, 1):
-                file_bytes, source, base_name = _parse_and_validate_upload(f)
+    deadline = time.monotonic() + settings.batch_budget_sec
+    manifest_items: list[dict[str, Any]] = []
+    succeeded = 0
+    failed = 0
+    used_names: set[str] = {"manifest.json"}
+    zip_buf = BytesIO()
+
+    with (
+        conversion_deadline(deadline),
+        zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf,
+    ):
+        for idx, (file_storage, raw_bytes) in enumerate(uploads, 1):
+            safe_input = sanitize_download_filename(
+                file_storage.filename or "", fallback=f"file_{idx}"
+            )
+            if time.monotonic() >= deadline:
+                failed += 1
+                manifest_items.append(
+                    _make_manifest_item(
+                        idx,
+                        safe_input,
+                        None,
+                        None,
+                        "error",
+                        "TIMEOUT",
+                        "Batch time budget exceeded.",
+                    )
+                )
+                continue
+
+            source: str | None = None
+            try:
+                file_bytes, source, base_name = _parse_and_validate_upload(
+                    file_storage, pre_read_bytes=raw_bytes
+                )
                 data, out_name, _ = convert_file(file_bytes, source, target, base_name)
                 safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
                 if safe_out in used_names:
-                    stem, ext = safe_out.rsplit(".", 1)
-                    safe_out = f"{stem}_{idx}.{ext}"
+                    if "." in safe_out:
+                        stem, ext = safe_out.rsplit(".", 1)
+                        safe_out = f"{stem}_{idx}.{ext}"
+                    else:
+                        safe_out = f"{safe_out}_{idx}"
                 used_names.add(safe_out)
                 zf.writestr(safe_out, data)
+                succeeded += 1
+                manifest_items.append(
+                    _make_manifest_item(idx, safe_input, source, safe_out, "ok")
+                )
+            except ValidationError as exc:
+                failed += 1
+                manifest_items.append(
+                    _make_manifest_item(
+                        idx,
+                        safe_input,
+                        source,
+                        None,
+                        "error",
+                        exc.code,
+                        str(exc),
+                    )
+                )
+            except ServiceBusyError as exc:
+                failed += 1
+                manifest_items.append(
+                    _make_manifest_item(
+                        idx,
+                        safe_input,
+                        source,
+                        None,
+                        "error",
+                        "SERVICE_BUSY",
+                        str(exc),
+                    )
+                )
+            except ConversionTimeoutError:
+                failed += 1
+                manifest_items.append(
+                    _make_manifest_item(
+                        idx,
+                        safe_input,
+                        source,
+                        None,
+                        "error",
+                        "TIMEOUT",
+                        "Conversion timed out.",
+                    )
+                )
+            except Exception:
+                failed += 1
+                logger.warning("convert-batch item failed outcome=error")
+                manifest_items.append(
+                    _make_manifest_item(
+                        idx,
+                        safe_input,
+                        source,
+                        None,
+                        "error",
+                        "CONVERSION_FAILED",
+                        "File conversion failed due to an internal error.",
+                    )
+                )
 
-        elapsed_ms = int((time.perf_counter() - start) * 1000)
-        logger.info(
-            "convert-batch (%d files -> %s) ok (%dms)", len(files), target, elapsed_ms
-        )
-        return build_response(
-            zip_buf.getvalue(), f"converted_{target}s.zip", "application/zip"
-        )
-    except ValidationError as exc:
-        return jsonify({"error": str(exc), "code": exc.code}), 400
-    except ConversionTimeoutError as exc:
-        logger.warning("convert-batch timeout: %s", exc)
-        return jsonify({"error": str(exc)}), 504
-    except Exception:
-        logger.exception("convert-batch failed unexpectedly")
-        return (
-            jsonify({"error": "Batch conversion failed due to an internal error."}),
-            500,
-        )
+        manifest = {
+            "target_format": target,
+            "total": len(uploads),
+            "succeeded": succeeded,
+            "failed": failed,
+            "items": manifest_items,
+        }
+        zf.writestr("manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
+
+    elapsed_ms = int((time.perf_counter() - start) * 1000)
+    logger.info(
+        "convert-batch total=%d succeeded=%d failed=%d target=%s (%dms)",
+        len(uploads),
+        succeeded,
+        failed,
+        target,
+        elapsed_ms,
+    )
+    return build_response(
+        zip_buf.getvalue(), f"converted_{target}s.zip", "application/zip"
+    )
 
 
 @app.route("/merge", methods=["POST"])
@@ -231,32 +451,86 @@ def merge() -> Response | tuple[Response, int]:
     """Validate and merge 2..MAX_BATCH_FILES files into a single target output."""
     files = request.files.getlist("files")
     if len(files) < 2:
-        return jsonify({"error": "Upload at least 2 files to merge."}), 400
-    if len(files) > MAX_BATCH_FILES:
         return (
-            jsonify({"error": f"Maximum {MAX_BATCH_FILES} files allowed per merge."}),
+            jsonify(
+                {
+                    "error": "Upload at least 2 files to merge.",
+                    "code": "VALIDATION_ERROR",
+                }
+            ),
+            400,
+        )
+    if len(files) > settings.max_batch_files:
+        return (
+            jsonify(
+                {
+                    "error": f"Maximum {settings.max_batch_files} files allowed per merge.",
+                    "code": "VALIDATION_ERROR",
+                }
+            ),
             400,
         )
 
     target = normalize_ext(request.form.get("target_format", ""))
     if target not in SUPPORTED_FORMATS:
-        return jsonify({"error": f"Unsupported target format: {target}"}), 400
+        return (
+            jsonify(
+                {
+                    "error": f"Unsupported target format: {target}",
+                    "code": "UNSUPPORTED_FORMAT",
+                }
+            ),
+            400,
+        )
+
+    uploads, exceeded = _read_multi_uploads(files)
+    if exceeded:
+        return (
+            jsonify(
+                {
+                    "error": (
+                        "Total upload exceeds the "
+                        f"{settings.max_batch_total_mb} MB merge limit."
+                    ),
+                    "code": "FILE_TOO_LARGE",
+                }
+            ),
+            413,
+        )
 
     start = time.perf_counter()
+    deadline = time.monotonic() + settings.merge_budget_sec
     try:
-        validated = [_parse_and_validate_upload(f) for f in files]
-        data, download_name, mimetype = merge_files(validated, target)
+        with conversion_deadline(deadline):
+            validated = [
+                _parse_and_validate_upload(f, pre_read_bytes=raw_bytes)
+                for f, raw_bytes in uploads
+            ]
+            data, download_name, mimetype = merge_files(validated, target)
         elapsed_ms = int((time.perf_counter() - start) * 1000)
-        logger.info("merge (%d files -> %s) ok (%dms)", len(files), target, elapsed_ms)
+        logger.info(
+            "merge (%d files -> %s) ok (%dms)", len(uploads), target, elapsed_ms
+        )
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
         return jsonify({"error": str(exc), "code": exc.code}), 400
+    except ServiceBusyError as exc:
+        logger.warning("merge service_busy")
+        return _busy_response(exc)
     except ConversionTimeoutError as exc:
-        logger.warning("merge timeout: %s", exc)
-        return jsonify({"error": str(exc)}), 504
+        logger.warning("merge timeout")
+        return jsonify({"error": str(exc), "code": "TIMEOUT"}), 504
     except Exception:
         logger.exception("merge failed unexpectedly")
-        return jsonify({"error": "Merge failed due to an internal error."}), 500
+        return (
+            jsonify(
+                {
+                    "error": "Merge failed due to an internal error.",
+                    "code": "CONVERSION_FAILED",
+                }
+            ),
+            500,
+        )
 
 
 if __name__ == "__main__":

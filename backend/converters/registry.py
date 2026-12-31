@@ -13,6 +13,7 @@ from pypdf import PdfWriter
 from config import settings
 from converters.image import convert_image_bytes, pack_images
 from converters.office import (
+    check_deadline,
     MIME_DOCX,
     MIME_PPTX,
     convert_with_libreoffice,
@@ -334,6 +335,7 @@ def merge_files(
         writer = PdfWriter()
         total_pages = 0
         for file_bytes, source, _ in items:
+            check_deadline("Merge exceeded time budget. Try fewer or smaller files.")
             pdf_bytes = _to_pdf_bytes(file_bytes, source)
             total_pages = append_pdf_pages(writer, pdf_bytes, total_pages)
         buf = BytesIO()
@@ -343,6 +345,7 @@ def merge_files(
     if target in ("txt", "docx", "pptx"):
         sections = []
         for file_bytes, source, name in items:
+            check_deadline("Merge exceeded time budget. Try fewer or smaller files.")
             extracted = extract_text(file_bytes, source).strip()
             sections.append(f"--- {name} ---\n{extracted}")
         combined = "\n\n".join(sections)
@@ -355,6 +358,7 @@ def merge_files(
     if target in ("png", "jpeg"):
         all_images: list[Image.Image] = []
         for file_bytes, source, _ in items:
+            check_deadline("Merge exceeded time budget. Try fewer or smaller files.")
             if source in ("png", "jpeg"):
                 with Image.open(BytesIO(file_bytes)) as img:
                     all_images.append(img.copy())

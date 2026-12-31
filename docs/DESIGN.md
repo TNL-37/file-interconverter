@@ -58,8 +58,8 @@
 | A7 | Done (`19421a8`) | `converters/` package, `config.py`, `GET /formats`, `ConverterSpec` metadata, filename sanitization, 47 passing / 8 skipped regression & format tests |
 | A1 | Done (`3e4e214`) | `frontend/index.html` loads `config.js` before `app.js`; `app.js` reads only `window.APP_CONFIG.API_BASE_URL`, checks `/health` on load; Vercel setup in `README.md` (TODO: confirm live Render URL) |
 | A2 | Done (`d424f63`) | `validate_zip_archive` + raw header null-byte guard in `validators.py` (entry count, declared & streamed size, ratio >=64 KB, traversal, symlinks, encrypted entries, nested archives) with `code=ZIP_BOMB`; 17 unit/API tests |
-| A3 | Done | `backend/rate_limit.py` adds `ProxyFix` (`TRUSTED_PROXY_COUNT`), right-indexed `X-Forwarded-For` IP derivation, `RATELIMIT_STORAGE_URI` memory-storage startup warning, exempt `/health`, JSON 429 + `Retry-After`; 13 new unit/API tests |
-| A4 | Missing (partial size cap) | `MAX_CONTENT_LENGTH` exists (`80 MB`); missing global deadline, per-file batch try/except + `manifest.json`, `gunicorn.conf.py`, LibreOffice semaphore |
+| A3 | Done (`9a4ae9b`) | `backend/rate_limit.py` adds `ProxyFix` (`TRUSTED_PROXY_COUNT`), right-indexed `X-Forwarded-For` IP derivation, `RATELIMIT_STORAGE_URI` memory-storage startup warning, exempt `/health`, JSON 429 + `Retry-After`; 13 unit/API tests |
+| A4 | Done | Global `BATCH_BUDGET_SEC`/`MERGE_BUDGET_SEC` deadlines, `MAX_BATCH_TOTAL_MB` (50 MB) upload cap, per-file `/convert-batch` `try/except` with `manifest.json`, `backend/gunicorn.conf.py` (`worker_tmp_dir=/dev/shm`, `max_requests=200`, `timeout=120`), LibreOffice semaphore returning `503` + `Retry-After`; 7 new unit/API tests |
 | A5 | Partial | Unique `-env:UserInstallation` and `TemporaryDirectory` exist; missing `--norestore --nolockcheck --nodefault`, process-group kill, `resource` limits, leak test |
 | A6 | Missing | Error responses return `{"error": "string"}`, not `{"error": {"code": "...", "message": "..."}}` |
 | A8 | Missing | Plain text logs; no JSON logger or `X-Request-ID` (existing logs do not include filenames/contents) |

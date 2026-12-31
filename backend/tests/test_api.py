@@ -1,4 +1,5 @@
 from io import BytesIO
+import json
 import zipfile
 
 from PIL import Image
@@ -99,7 +100,11 @@ def test_convert_batch_returns_zip(client):
     )
     assert resp.status_code == 200
     with zipfile.ZipFile(BytesIO(resp.data)) as zf:
-        assert sorted(zf.namelist()) == ["a.jpeg", "b.jpeg"]
+        assert sorted(zf.namelist()) == ["a.jpeg", "b.jpeg", "manifest.json"]
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+        assert manifest["total"] == 2
+        assert manifest["succeeded"] == 2
+        assert manifest["failed"] == 0
 
 
 def test_convert_batch_enforces_max_files(client):
