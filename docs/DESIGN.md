@@ -75,7 +75,9 @@
 | B3 | Done (`da61351`) | Optional 1-based PDF `page_range` selection (validated syntax, length/segment caps, order-preserving dedup, pre-conversion slicing on single `/convert`, rejected on non-PDF/batch/merge), `features.page_range` in `/formats`, `#pageRangeRow` UI, unit/API/E2E tests |
 | B4 | Done | JPEG encoder `quality` parameter (10–100, `optimize=True`) plus `mode`-derived presets (`fast=65`, `standard=85`, `high_quality=95`), `image_quality` bounds + `features.jpeg_quality` in `/formats`, contextual `#imageQualityRow` slider UI, unit/API/E2E tests |
 | B5 | Done | Accessible Move Up / Move Down queue reordering buttons in Merge/Batch modes (keyboard-safe, `aria-label`, disabled at bounds/busy), plus `rate_limit.py` unit test expansion above 90% coverage |
-| B6–B11 | Missing | Not present in baseline |
+| B6 | Done | Custom output filename (`output_name`) across `/convert`, `/convert-batch`, and `/merge` with strict stem sanitization and server-enforced extension preservation (`features.output_name` in `/formats`), unit/API tests |
+| B7 | Done | Allowlisted OCR language selection (`ocr_lang`) via `ContextVar` in `converters/options.py` propagated to `pytesseract.image_to_string(lang=...)`, `ocr_languages` + `features.ocr_lang` in `/formats`, unit/API tests |
+| B8–B11 | Missing | Not present in baseline |
 | B12 | Done (`da61351`) | Thread-safe font registration with `threading.Lock` and candidate-keyed positive/negative caching (`_FONT_CACHE`, `reset_font_cache()`) in `backend/converters/text.py` + concurrency unit tests |
 | C1–C17 | Missing | Not present in baseline |
 

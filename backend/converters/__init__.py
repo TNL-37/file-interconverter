@@ -15,6 +15,8 @@ from converters.options import (
     validate_conversion_mode,
     image_quality,
     validate_image_quality,
+    ocr_language,
+    validate_ocr_lang,
     validate_page_range_syntax,
 )
 from converters.registry import (
@@ -45,5 +47,7 @@ __all__ = [
     "validate_conversion_mode",
     "image_quality",
     "validate_image_quality",
+    "ocr_language",
+    "validate_ocr_lang",
     "validate_page_range_syntax",
 ]

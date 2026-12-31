@@ -28,7 +28,9 @@ from converters.options import (
     effective_render_scale,
     get_image_quality_payload,
     get_modes_payload,
+    get_ocr_languages_payload,
     image_quality,
+    ocr_language,
 )
 from converters.pdf import MIME_PDF, append_pdf_pages, pdf_to_docx, render_pdf_pages
 from converters.text import MIME_TXT, extract_text, text_to_pdf
@@ -353,12 +355,13 @@ def convert_file(
     *,
     mode: str = "standard",
     quality: int | None = None,
+    ocr_lang: str = "eng",
 ) -> tuple[bytes, str, str]:
     """Convert a single validated file using the registered dispatch table."""
     spec = DISPATCH_TABLE.get((source, target))
     if spec is None:
         raise ValidationError(f"Conversion from {source} to {target} is not supported.")
-    with conversion_mode(mode), image_quality(quality):
+    with conversion_mode(mode), image_quality(quality), ocr_language(ocr_lang):
         return spec.run(file_bytes, base_name, target)
 
 
@@ -368,9 +371,10 @@ def merge_files(
     *,
     mode: str = "standard",
     quality: int | None = None,
+    ocr_lang: str = "eng",
 ) -> tuple[bytes, str, str]:
     """Merge multiple validated files (even across formats) into one output."""
-    with conversion_mode(mode), image_quality(quality):
+    with conversion_mode(mode), image_quality(quality), ocr_language(ocr_lang):
         return _merge_files_impl(items, target)
 
 
@@ -441,11 +445,14 @@ def get_formats_payload() -> dict[str, Any]:
         ],
         "modes": get_modes_payload(),
         "image_quality": get_image_quality_payload(),
+        "ocr_languages": get_ocr_languages_payload(),
         "merge_warnings": dict(MERGE_WARNINGS),
         "limits": settings.public_limits(),
         "features": {
             **settings.feature_flags(),
             "page_range": True,
             "jpeg_quality": True,
+            "ocr_lang": True,
+            "output_name": True,
         },
     }

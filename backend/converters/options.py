@@ -23,6 +23,18 @@ MODE_JPEG_QUALITY: dict[str, int] = {
     "high_quality": 95,
 }
 MAX_PAGE_RANGE_LENGTH = 128
+DEFAULT_OCR_LANG = "eng"
+ALLOWED_OCR_LANGS: tuple[dict[str, str], ...] = (
+    {"id": "eng", "label": "English"},
+    {"id": "hin", "label": "Hindi"},
+    {"id": "spa", "label": "Spanish"},
+    {"id": "fra", "label": "French"},
+    {"id": "deu", "label": "German"},
+    {"id": "eng+hin", "label": "English + Hindi"},
+)
+_ALLOWED_OCR_LANG_IDS: frozenset[str] = frozenset(
+    item["id"] for item in ALLOWED_OCR_LANGS
+)
 MAX_PAGE_RANGE_TOKENS = 50
 _PAGE_RANGE_TOKEN_RE = re.compile(r"^(\d+)(?:\s*-\s*(\d+))?$")
 
@@ -69,6 +81,9 @@ MERGE_WARNINGS: dict[str, str] = {
 _active_mode: ContextVar[str] = ContextVar("active_conversion_mode", default="standard")
 _active_quality: ContextVar[int | None] = ContextVar(
     "active_image_quality", default=None
+)
+_active_ocr_lang: ContextVar[str] = ContextVar(
+    "active_ocr_lang", default=DEFAULT_OCR_LANG
 )
 
 
@@ -253,3 +268,38 @@ def get_image_quality_payload() -> dict[str, int]:
         "max": MAX_IMAGE_QUALITY,
         "default": DEFAULT_IMAGE_QUALITY,
     }
+
+
+def validate_ocr_lang(raw: str | None) -> str:
+    """Validate an optional Tesseract OCR language code against the allowlist."""
+    if raw is None or not raw.strip():
+        return DEFAULT_OCR_LANG
+    cleaned = raw.strip().lower()
+    if cleaned not in _ALLOWED_OCR_LANG_IDS:
+        allowed = ", ".join(item["id"] for item in ALLOWED_OCR_LANGS)
+        raise ValidationError(
+            f"Unsupported OCR language. Allowed values: {allowed}.",
+            code="VALIDATION_ERROR",
+        )
+    return cleaned
+
+
+@contextmanager
+def ocr_language(lang: str | None) -> Iterator[str]:
+    """Bind a validated OCR language code to the current request context."""
+    validated = validate_ocr_lang(lang)
+    token = _active_ocr_lang.set(validated)
+    try:
+        yield validated
+    finally:
+        _active_ocr_lang.reset(token)
+
+
+def get_ocr_lang() -> str:
+    """Return the active OCR language code for the current request context."""
+    return _active_ocr_lang.get()
+
+
+def get_ocr_languages_payload() -> list[dict[str, str]]:
+    """Return public OCR language options for GET /formats."""
+    return [dict(item) for item in ALLOWED_OCR_LANGS]

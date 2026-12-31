@@ -27,6 +27,7 @@ from converters import (
     select_pdf_pages,
     validate_conversion_mode,
     validate_image_quality,
+    validate_ocr_lang,
     validate_page_range_syntax,
 )
 from errors import error_response, resolve_error
@@ -100,6 +101,7 @@ _ALLOWED_CTX_KEYS = {
     "failed",
     "mode",
     "quality",
+    "ocr_lang",
 }
 
 
@@ -225,6 +227,22 @@ def finalize_response_and_log(response: Response) -> Response:
     )
     logger.log(level, "request_completed", extra={"event": event})
     return response
+
+
+def apply_custom_output_name(default_filename: str, raw_custom_name: str | None) -> str:
+    """Apply a sanitized custom output stem while preserving the server extension."""
+    if raw_custom_name is None or not raw_custom_name.strip():
+        return default_filename
+    safe_default = sanitize_download_filename(default_filename)
+    ext = safe_default.rsplit(".", 1)[1] if "." in safe_default else ""
+    cleaned = raw_custom_name.strip().replace("\\", "/").split("/")[-1]
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", "_", cleaned).strip()
+    if ext and cleaned.lower().endswith(f".{ext}"):
+        cleaned = cleaned[: -(len(ext) + 1)]
+    safe_stem = _UNSAFE_STEM_RE.sub("_", cleaned).strip("._-")[:100]
+    if not safe_stem:
+        return safe_default
+    return f"{safe_stem}.{ext}" if ext else safe_stem
 
 
 def sanitize_download_filename(filename: str, fallback: str = "output") -> str:
@@ -416,7 +434,9 @@ def convert() -> Response | tuple[Response, int]:
     try:
         mode = validate_conversion_mode(request.form.get("mode"))
         quality = validate_image_quality(request.form.get("quality"))
-        _set_log_ctx(mode=mode, quality=quality)
+        ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
+        custom_output = request.form.get("output_name")
+        _set_log_ctx(mode=mode, quality=quality, ocr_lang=ocr_lang)
         page_range = validate_page_range_syntax(request.form.get("page_range"))
         pdf_password = request.form.get("password") or None
         file_bytes, source, base_name = _parse_and_validate_upload(
@@ -431,8 +451,16 @@ def convert() -> Response | tuple[Response, int]:
                 )
             file_bytes = select_pdf_pages(file_bytes, page_range)
         data, download_name, mimetype = convert_file(
-            file_bytes, source, target, base_name, mode=mode, quality=quality
+            file_bytes,
+            source,
+            target,
+            base_name,
+            mode=mode,
+            quality=quality,
+            ocr_lang=ocr_lang,
         )
+        download_name = apply_custom_output_name(download_name, custom_output)
+        download_name = apply_custom_output_name(download_name, custom_output)
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
         _record_error_code(exc.code)
@@ -470,9 +498,11 @@ def convert_batch() -> Response | tuple[Response, int]:
     try:
         mode = validate_conversion_mode(request.form.get("mode"))
         quality = validate_image_quality(request.form.get("quality"))
+        ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
+    custom_output = request.form.get("output_name")
     if (request.form.get("page_range") or "").strip():
         _record_error_code("VALIDATION_ERROR")
         return error_response(
@@ -480,7 +510,11 @@ def convert_batch() -> Response | tuple[Response, int]:
             "Page range selection is only supported for single PDF conversions.",
         )
     _set_log_ctx(
-        target_format=target, file_count=len(files), mode=mode, quality=quality
+        target_format=target,
+        file_count=len(files),
+        mode=mode,
+        quality=quality,
+        ocr_lang=ocr_lang,
     )
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)
@@ -531,7 +565,13 @@ def convert_batch() -> Response | tuple[Response, int]:
                 )
                 seen_sources.add(source)
                 data, out_name, _ = convert_file(
-                    file_bytes, source, target, base_name, mode=mode, quality=quality
+                    file_bytes,
+                    source,
+                    target,
+                    base_name,
+                    mode=mode,
+                    quality=quality,
+                    ocr_lang=ocr_lang,
                 )
                 safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
                 if safe_out in used_names:
@@ -617,9 +657,8 @@ def convert_batch() -> Response | tuple[Response, int]:
         failed=failed,
         outcome="ok" if failed == 0 else "partial_error",
     )
-    return build_response(
-        zip_buf.getvalue(), f"converted_{target}s.zip", "application/zip"
-    )
+    zip_name = apply_custom_output_name(f"converted_{target}s.zip", custom_output)
+    return build_response(zip_buf.getvalue(), zip_name, "application/zip")
 
 
 @app.route("/merge", methods=["POST"])
@@ -644,9 +683,11 @@ def merge() -> Response | tuple[Response, int]:
     try:
         mode = validate_conversion_mode(request.form.get("mode"))
         quality = validate_image_quality(request.form.get("quality"))
+        ocr_lang = validate_ocr_lang(request.form.get("ocr_lang"))
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
+    custom_output = request.form.get("output_name")
     if (request.form.get("page_range") or "").strip():
         _record_error_code("VALIDATION_ERROR")
         return error_response(
@@ -654,7 +695,11 @@ def merge() -> Response | tuple[Response, int]:
             "Page range selection is only supported for single PDF conversions.",
         )
     _set_log_ctx(
-        target_format=target, file_count=len(files), mode=mode, quality=quality
+        target_format=target,
+        file_count=len(files),
+        mode=mode,
+        quality=quality,
+        ocr_lang=ocr_lang,
     )
 
     uploads, exceeded, total_bytes = _read_multi_uploads(files)
@@ -680,8 +725,9 @@ def merge() -> Response | tuple[Response, int]:
             merge_source = next(iter(sources)) if len(sources) == 1 else "mixed"
             _set_log_ctx(source_format=merge_source)
             data, download_name, mimetype = merge_files(
-                validated, target, mode=mode, quality=quality
+                validated, target, mode=mode, quality=quality, ocr_lang=ocr_lang
             )
+        download_name = apply_custom_output_name(download_name, custom_output)
         return build_response(data, download_name, mimetype)
     except ValidationError as exc:
         _record_error_code(exc.code)

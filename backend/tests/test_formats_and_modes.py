@@ -78,7 +78,7 @@ def test_pdf_to_txt_ocr_mode_bypasses_embedded_text(monkeypatch):
         calls.append(f"render:{scale}")
         return [Image.new("RGB", (20, 20), (255, 255, 255))]
 
-    def fake_ocr(_img):
+    def fake_ocr(_img, lang="eng"):
         calls.append("ocr")
         return "OCR OVERRIDE TEXT"
 
