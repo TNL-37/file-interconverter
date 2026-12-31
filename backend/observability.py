@@ -29,6 +29,9 @@ _EVENT_KEYS = (
     "file_count",
     "succeeded",
     "failed",
+    "mode",
+    "quality",
+    "ocr_lang",
 )
 
 

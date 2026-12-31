@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: file-interconverter-api-v2
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
+      - key: ALLOWED_ORIGINS
+        value: "https://file-interconverter.vercel.app"
+      - key: RATELIMIT_STORAGE_URI
+        value: "memory://"
+      - key: MAX_FILE_SIZE_MB
+        value: "15"
+      - key: MAX_BATCH_FILES
+        value: "5"
+      - key: MAX_BATCH_TOTAL_MB
+        value: "50"
+      - key: MAX_PDF_PAGES
+        value: "30"
+      - key: MAX_CONCURRENT_LIBREOFFICE
+        value: "1"
+      - key: GUNICORN_WORKERS
+        value: "2"
+      - key: GUNICORN_THREADS
+        value: "4"
+      - key: GUNICORN_TIMEOUT
+        value: "120"
+      - key: FEATURE_OCR
+        value: "true"
+      - key: FEATURE_LIBREOFFICE
+        value: "true"
+      - key: FEATURE_PDF2DOCX
+        value: "true"

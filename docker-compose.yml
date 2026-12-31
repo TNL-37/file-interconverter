@@ -1,0 +1,15 @@
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:10000:10000"
+    # Uncomment to override defaults from backend/.env:
+    # env_file: ./backend/.env
+    environment:
+      PORT: "10000"
+      TRUSTED_PROXY_COUNT: "0"
+      RATELIMIT_STORAGE_URI: "memory://"
+      ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5500"
+    restart: unless-stopped

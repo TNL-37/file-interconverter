@@ -82,7 +82,10 @@
 | B10 | Done | Optional clockwise PDF rotation (`rotate=90|180|270`) via `rotate_pdf_pages()` in `converters/pdf.py` across `/convert`, `/convert-batch`, and `/merge` (`features.pdf_rotate` in `/formats`), unit/API tests |
 | B11 | Done | Removed duplicate filename sanitization call in `/convert` and consolidated B1–B12 feature flags in `/formats` |
 | B12 | Done (`da61351`) | Thread-safe font registration with `threading.Lock` and candidate-keyed positive/negative caching (`_FONT_CACHE`, `reset_font_cache()`) in `backend/converters/text.py` + concurrency unit tests |
-| C1–C17 | Missing | Not present in baseline |
+| C1 | Done | Added `mode`, `quality`, and `ocr_lang` to `_EVENT_KEYS` in `backend/observability.py` so `app.py` request context fields are emitted in JSON logs |
+| C2 | Done | Added `backend/tests/test_contracts.py` verifying log-key parity, sensitive-key exclusion, `ERROR_CATALOG` docs parity, and `.env.example` coverage |
+| C3 | Done | Added `backend/.env.example`, `docker-compose.yml`, and `render.yaml` matching current `config.py` and `gunicorn.conf.py` runtime settings |
+| C4–C17 | Planned | Telemetry parity, Redis rate-limit option, Dockerfile digest pin, dep hygiene, `/ready`, docs sync, license (A13), coverage/FE/CI/release polish |
 
 ## 5. Known Constraints & Open Questions
 
