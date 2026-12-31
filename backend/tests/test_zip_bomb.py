@@ -70,7 +70,7 @@ def test_api_rejects_generated_zip_bomb_ratio(client):
     )
     assert resp.status_code == 400
     body = resp.get_json()
-    assert body["code"] == "ZIP_BOMB"
+    assert body["error"]["code"] == "ZIP_BOMB"
 
 
 def test_rejects_excessive_uncompressed_total_size():

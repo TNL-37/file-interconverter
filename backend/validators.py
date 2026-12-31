@@ -299,13 +299,13 @@ def validate_zip_archive(
     return names
 
 
-def validate_file_content(file_bytes: bytes, declared_ext: str) -> str:
+def validate_file_content(
+    file_bytes: bytes, declared_ext: str, *, password: str | None = None
+) -> str:
     """Verify actual file magic bytes and structure match the declared format."""
     ext = normalize_ext(declared_ext)
     if ext not in SUPPORTED_FORMATS:
-        raise ValidationError(
-            f"Unsupported file format: {ext}", code="UNSUPPORTED_FORMAT"
-        )
+        raise ValidationError("Unsupported file format.", code="UNSUPPORTED_FORMAT")
 
     if not file_bytes:
         raise ValidationError("Uploaded file is empty.", code="CONTENT_MISMATCH")
@@ -323,6 +323,18 @@ def validate_file_content(file_bytes: bytes, declared_ext: str) -> str:
             )
         try:
             reader = PdfReader(BytesIO(file_bytes))
+            if reader.is_encrypted:
+                if password is None or password == "":
+                    if not reader.decrypt(""):
+                        raise ValidationError(
+                            "This PDF is password-protected.",
+                            code="PDF_PASSWORD_REQUIRED",
+                        )
+                elif not reader.decrypt(password):
+                    raise ValidationError(
+                        "The provided PDF password is invalid.",
+                        code="PDF_PASSWORD_INVALID",
+                    )
             if len(reader.pages) > MAX_PDF_PAGES:
                 raise ValidationError(
                     f"PDF exceeds the {MAX_PDF_PAGES}-page limit.",
@@ -332,7 +344,7 @@ def validate_file_content(file_bytes: bytes, declared_ext: str) -> str:
             raise
         except Exception as exc:
             raise ValidationError(
-                "Corrupted or encrypted PDF file.", code="CONTENT_MISMATCH"
+                "Corrupted or unreadable PDF file.", code="CONTENT_MISMATCH"
             ) from exc
 
     elif ext in ("png", "jpeg"):

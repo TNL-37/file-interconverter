@@ -60,8 +60,8 @@
 | A2 | Done (`d424f63`) | `validate_zip_archive` + raw header null-byte guard in `validators.py` (entry count, declared & streamed size, ratio >=64 KB, traversal, symlinks, encrypted entries, nested archives) with `code=ZIP_BOMB`; 17 unit/API tests |
 | A3 | Done (`9a4ae9b`) | `backend/rate_limit.py` adds `ProxyFix` (`TRUSTED_PROXY_COUNT`), right-indexed `X-Forwarded-For` IP derivation, `RATELIMIT_STORAGE_URI` memory-storage startup warning, exempt `/health`, JSON 429 + `Retry-After`; 13 unit/API tests |
 | A4 | Done (`1f7acc3`) | Global `BATCH_BUDGET_SEC`/`MERGE_BUDGET_SEC` deadlines, `MAX_BATCH_TOTAL_MB` (50 MB), per-file `/convert-batch` `try/except` + `manifest.json`, `backend/gunicorn.conf.py`, LibreOffice semaphore returning `503` + `Retry-After` (custom `after_request` avoids Flask-Limiter overwriting `Retry-After`); 7 tests |
-| A5 | Done | Hardened LibreOffice runner: unique `-env:UserInstallation` URI per call, `--headless --norestore --nolockcheck --nodefault --nologo --nofirststartwizard`, `start_new_session` + `os.killpg` on POSIX timeouts/errors, POSIX `RLIMIT_CPU`/`RLIMIT_AS` via `config.py` (`LIBREOFFICE_CPU_LIMIT_SEC`, `LIBREOFFICE_MEMORY_LIMIT_MB`), `finally` temp-dir cleanup, sanitized error text; 6 new unit tests |
-| A6 | Missing | Error responses return `{"error": "string"}`, not `{"error": {"code": "...", "message": "..."}}` |
+| A5 | Done (`5a6574c`) | Hardened LibreOffice runner: unique `-env:UserInstallation` URI per call, `--headless --norestore --nolockcheck --nodefault --nologo --nofirststartwizard`, `start_new_session` + `os.killpg` on POSIX timeouts/errors, POSIX `RLIMIT_CPU`/`RLIMIT_AS` caps, `finally` cleanup, sanitized errors; 6 unit tests |
+| A6 | Done | Centralized `backend/errors.py` with 15 documented codes returning `{"error": {"code": ..., "message": ...}}`, encrypted PDF detection (`PDF_PASSWORD_REQUIRED`/`PDF_PASSWORD_INVALID`), JSON HTTP/500 handlers hiding raw exception text; 13 new tests |
 | A8 | Missing | Plain text logs; no JSON logger or `X-Request-ID` (existing logs do not include filenames/contents) |
 | A9 | Partial | 9 tests exist in `backend/tests/test_api.py`; missing `unit`/`integration` markers, Docker-internal integration CI job, coverage report/threshold |
 | A10 | Partial | `.github/workflows/ci.yml` has ruff check, pytest, docker build; README has CI badge; missing `ruff format --check`, `pip-audit`, pinned base tag/digest, Dependabot. Verify raw indentation in `ci.yml` during A10 |
@@ -78,3 +78,25 @@
 
 - Local machine has Python 3.14.7 without `soffice`, `tesseract`, `gs`, or a running Docker daemon; LibreOffice/Tesseract/Docker integration tests must run in Docker or CI until Docker Desktop is started.
 - Need user confirmation on live Render backend URL (`api` vs `api-v2`) in **A1** and license choice (considering PyMuPDF `AGPL-3.0`) in **A13**.
+
+## 6. Error Code Catalog (A6)
+
+All HTTP errors return `{"error": {"code": "...", "message": "..."}}` with safe, non-sensitive messages (raw exception text and tracebacks are never returned).
+
+| Code | HTTP Status | Description |
+| :--- | :---: | :--- |
+| `VALIDATION_ERROR` | `400` | Missing upload, invalid batch/merge count, or invalid request parameter |
+| `UNSUPPORTED_FORMAT` | `400` | Declared source or target format is outside the supported allowlist |
+| `CONTENT_MISMATCH` | `400` | Magic bytes or internal structure do not match declared format (or corrupt file) |
+| `ZIP_BOMB` | `400` | OOXML archive tripped entry, size, ratio, traversal, symlink, encryption, or nested-archive checks |
+| `PDF_PASSWORD_REQUIRED` | `400` | Uploaded PDF is encrypted and no password was provided |
+| `PDF_PASSWORD_INVALID` | `400` | Provided PDF password failed decryption |
+| `TOO_MANY_PAGES` | `400` | PDF or merged output exceeds `MAX_PDF_PAGES` |
+| `FILE_TOO_LARGE` | `413` | Single file or combined batch/merge upload exceeds configured byte limits |
+| `NOT_FOUND` | `404` | Route does not exist |
+| `METHOD_NOT_ALLOWED` | `405` | HTTP method is not allowed for the route |
+| `RATE_LIMITED` | `429` | Per-IP rate limit exceeded (`Retry-After` header set) |
+| `SERVICE_BUSY` | `503` | LibreOffice concurrency semaphore saturated (`Retry-After` header set) |
+| `TIMEOUT` | `504` | Single conversion, batch, or merge exceeded its time budget |
+| `CONVERSION_FAILED` | `500` | Unexpected failure during conversion |
+| `INTERNAL_ERROR` | `500` | Unhandled server error or unrecognized internal error code |

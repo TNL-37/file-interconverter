@@ -85,7 +85,7 @@ def test_batch_enforces_total_upload_size_cap(client, monkeypatch):
         content_type="multipart/form-data",
     )
     assert resp.status_code == 413
-    assert resp.get_json()["code"] == "FILE_TOO_LARGE"
+    assert resp.get_json()["error"]["code"] == "FILE_TOO_LARGE"
 
 
 def test_merge_enforces_total_upload_size_cap(client, monkeypatch):
@@ -107,7 +107,7 @@ def test_merge_enforces_total_upload_size_cap(client, monkeypatch):
         content_type="multipart/form-data",
     )
     assert resp.status_code == 413
-    assert resp.get_json()["code"] == "FILE_TOO_LARGE"
+    assert resp.get_json()["error"]["code"] == "FILE_TOO_LARGE"
 
 
 def test_batch_respects_global_deadline_and_marks_remaining_timeout(
@@ -162,7 +162,7 @@ def test_merge_returns_504_when_budget_expired(client, monkeypatch):
         content_type="multipart/form-data",
     )
     assert resp.status_code == 504
-    assert resp.get_json()["code"] == "TIMEOUT"
+    assert resp.get_json()["error"]["code"] == "TIMEOUT"
 
 
 def test_libreoffice_semaphore_returns_503_with_retry_after(client, monkeypatch):
@@ -206,7 +206,7 @@ def test_libreoffice_semaphore_returns_503_with_retry_after(client, monkeypatch)
             content_type="multipart/form-data",
         )
         assert busy_resp.status_code == 503
-        assert busy_resp.get_json()["code"] == "SERVICE_BUSY"
+        assert busy_resp.get_json()["error"]["code"] == "SERVICE_BUSY"
         assert busy_resp.headers.get("Retry-After") == "7"
     finally:
         sem.release()

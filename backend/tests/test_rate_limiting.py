@@ -119,7 +119,7 @@ def test_api_rate_limit_ignores_spoofed_xff_and_sets_retry_after(client):
     )
     assert blocked.status_code == 429
     body = blocked.get_json()
-    assert body["code"] == "RATE_LIMITED"
+    assert body["error"]["code"] == "RATE_LIMITED"
     assert "Retry-After" in blocked.headers
     assert int(blocked.headers["Retry-After"]) >= 1
 

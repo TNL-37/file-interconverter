@@ -38,7 +38,9 @@ def test_rejects_fake_pdf_magic_bytes(client):
         content_type="multipart/form-data",
     )
     assert resp.status_code == 400
-    assert "valid PDF" in resp.get_json()["error"]
+    body = resp.get_json()
+    assert body["error"]["code"] == "CONTENT_MISMATCH"
+    assert "valid PDF" in body["error"]["message"]
 
 
 def test_rejects_binary_disguised_as_txt(client):
@@ -51,7 +53,9 @@ def test_rejects_binary_disguised_as_txt(client):
         content_type="multipart/form-data",
     )
     assert resp.status_code == 400
-    assert "Binary file" in resp.get_json()["error"]
+    body = resp.get_json()
+    assert body["error"]["code"] == "CONTENT_MISMATCH"
+    assert "Binary file" in body["error"]["message"]
 
 
 def test_convert_png_to_jpeg(client):
@@ -115,7 +119,9 @@ def test_convert_batch_enforces_max_files(client):
         content_type="multipart/form-data",
     )
     assert resp.status_code == 400
-    assert "Maximum 5 files" in resp.get_json()["error"]
+    body = resp.get_json()
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert "Maximum 5 files" in body["error"]["message"]
 
 
 def test_merge_cross_format_into_pdf(client):
@@ -145,4 +151,6 @@ def test_merge_requires_at_least_two_files(client):
         content_type="multipart/form-data",
     )
     assert resp.status_code == 400
-    assert "at least 2 files" in resp.get_json()["error"]
+    body = resp.get_json()
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert "at least 2 files" in body["error"]["message"]
