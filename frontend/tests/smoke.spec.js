@@ -95,6 +95,34 @@ async function mockBaseEndpoints(page, { healthAttemptsBeforeOk = 1 } = {}) {
   });
 }
 
+test("vercel.json CSP enforces zero violations during interactive flows", async ({ page }) => {
+  const violations = [];
+  await page.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (event) => {
+      window.__cspViolations.push(`${event.violatedDirective}:${event.blockedURI}`);
+    });
+  });
+  await mockBaseEndpoints(page);
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+
+  await page.locator("#themeLightBtn").click();
+  await page.setInputFiles("#fileInput", {
+    name: "csp-check.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.alloc(512 * 1024, "a"),
+  });
+  await expect(page.locator("#budgetCountText")).toHaveText("1 of 1 file queued");
+  await expect(page.locator("#fileList li")).toHaveCount(1);
+  await expect(page.locator("#budgetBar")).toBeVisible();
+  await page.locator('.nav-tab[data-nav="matrix"]').click();
+  await expect(page.locator("#matrixBody tr")).toHaveCount(2);
+
+  violations.push(...(await page.evaluate(() => window.__cspViolations || [])));
+  expect(violations).toEqual([]);
+});
+
 test("warm-up health retry, theme persistence, and formats matrix", async ({ page }) => {
   const errors = [];
   page.on("pageerror", (err) => errors.push(err.message));

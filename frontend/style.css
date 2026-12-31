@@ -581,6 +581,7 @@ input:focus-visible {
 }
 
 .progress-fill {
+  width: 0;
   height: 100%;
   border-radius: 999px;
   background: var(--grad-primary);

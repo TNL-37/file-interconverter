@@ -49,7 +49,20 @@ logger = configure_json_logging(logging.INFO)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = settings.max_content_length_bytes
-CORS(app, origins=list(settings.allowed_origins))
+CORS(
+    app,
+    origins=list(settings.allowed_origins),
+    methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", REQUEST_ID_HEADER],
+    expose_headers=[
+        "Content-Disposition",
+        REQUEST_ID_HEADER,
+        "Retry-After",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
+    ],
+)
 
 configure_proxy_fix(app, settings.trusted_proxy_count)
 warn_if_memory_storage(settings.ratelimit_storage_uri, logger)
@@ -134,6 +147,22 @@ def finalize_response_and_log(response: Response) -> Response:
     """Attach X-Request-ID and X-RateLimit-* headers and emit a JSON log line."""
     req_id = getattr(g, "request_id", None) or sanitize_request_id(None)
     response.headers[REQUEST_ID_HEADER] = req_id
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault("Cross-Origin-Resource-Policy", "cross-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"
+    )
+    response.headers.setdefault("Cache-Control", "no-store")
+    if request.is_secure:
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
 
     current = limiter.current_limit
     if current is not None:
