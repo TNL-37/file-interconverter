@@ -81,6 +81,7 @@ class Config:
     max_request_overhead_mb: int
     max_pdf_pages: int
     max_image_pixels: int
+    max_rendered_pixels: int
     max_zip_entries: int
     max_zip_uncompressed_mb: int
     max_zip_compression_ratio: int
@@ -139,6 +140,7 @@ class Config:
             "max_batch_total_bytes": self.max_batch_total_bytes,
             "max_batch_total_mb": self.max_batch_total_mb,
             "max_image_pixels": self.max_image_pixels,
+            "max_rendered_pixels": self.max_rendered_pixels,
         }
 
     def feature_flags(self) -> dict[str, bool]:
@@ -160,6 +162,9 @@ class Config:
             max_request_overhead_mb=_env_int("MAX_REQUEST_OVERHEAD_MB", 5, min_value=1),
             max_pdf_pages=_env_int("MAX_PDF_PAGES", 30, min_value=1),
             max_image_pixels=_env_int("MAX_IMAGE_PIXELS", 25_000_000, min_value=1000),
+            max_rendered_pixels=_env_int(
+                "MAX_RENDERED_PIXELS", 180_000_000, min_value=1000
+            ),
             max_zip_entries=_env_int("MAX_ZIP_ENTRIES", 2000, min_value=10),
             max_zip_uncompressed_mb=_env_int(
                 "MAX_ZIP_UNCOMPRESSED_MB", 200, min_value=1

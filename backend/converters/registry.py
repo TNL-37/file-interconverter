@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
@@ -11,14 +11,18 @@ from PIL import Image
 from pypdf import PdfWriter
 
 from config import settings
-from converters.image import convert_image_bytes, load_oriented_image, pack_images
+from converters.image import (
+    convert_image_bytes,
+    load_oriented_image,
+    pack_images_iter,
+)
 from converters.office import (
     check_deadline,
     MIME_DOCX,
     MIME_PPTX,
     convert_with_libreoffice,
-    images_to_docx,
-    images_to_pptx,
+    images_to_docx_iter,
+    images_to_pptx_iter,
     text_to_docx,
     text_to_pptx,
 )
@@ -34,7 +38,7 @@ from converters.options import (
     image_quality,
     ocr_language,
 )
-from converters.pdf import MIME_PDF, append_pdf_pages, pdf_to_docx, render_pdf_pages
+from converters.pdf import MIME_PDF, append_pdf_pages, iter_pdf_pages, pdf_to_docx
 from converters.text import MIME_TXT, extract_text, text_to_pdf
 from validators import ValidationError
 
@@ -61,14 +65,14 @@ class ConverterSpec:
 def _img_to_docx(
     file_bytes: bytes, base_name: str, _target: str
 ) -> tuple[bytes, str, str]:
-    data = images_to_docx([load_oriented_image(file_bytes)])
+    data = images_to_docx_iter([load_oriented_image(file_bytes)], owns_images=True)
     return data, f"{base_name}.docx", MIME_DOCX
 
 
 def _img_to_pptx(
     file_bytes: bytes, base_name: str, _target: str
 ) -> tuple[bytes, str, str]:
-    data = images_to_pptx([load_oriented_image(file_bytes)])
+    data = images_to_pptx_iter([load_oriented_image(file_bytes)], owns_images=True)
     return data, f"{base_name}.pptx", MIME_PPTX
 
 
@@ -91,10 +95,10 @@ def _doc_to_images(source: str) -> ConverterHandler:
         file_bytes: bytes, base_name: str, target: str
     ) -> tuple[bytes, str, str]:
         pdf_bytes = _to_pdf_bytes(file_bytes, source)
-        images = render_pdf_pages(
+        pages = iter_pdf_pages(
             pdf_bytes, scale=effective_render_scale(settings.pdf_render_scale)
         )
-        return pack_images(images, base_name, target)
+        return pack_images_iter(pages, base_name, target, owns_images=True)
 
     return handler
 
@@ -145,10 +149,10 @@ def _pdf_to_docx_handler(
 def _pdf_to_pptx_handler(
     file_bytes: bytes, base_name: str, _target: str
 ) -> tuple[bytes, str, str]:
-    images = render_pdf_pages(
+    pages = iter_pdf_pages(
         file_bytes, scale=effective_render_scale(settings.pdf_render_scale)
     )
-    return images_to_pptx(images), f"{base_name}.pptx", MIME_PPTX
+    return images_to_pptx_iter(pages, owns_images=True), f"{base_name}.pptx", MIME_PPTX
 
 
 _OCR_WARNING = (
@@ -219,10 +223,18 @@ DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = {
         engine="pdf2docx",
         lossy=True,
         warning=(
-            "Complex layouts may differ; falls back to page images if "
-            "structured conversion fails."
+            "Complex layouts may differ; auto mode falls back to page images if "
+            "structured conversion fails. Choose Editable or OCR for editable text."
         ),
-        modes=("standard", "fast", "high_quality"),
+        modes=(
+            "standard",
+            "auto",
+            "editable",
+            "layout",
+            "ocr",
+            "fast",
+            "high_quality",
+        ),
     ),
     ("pdf", "pptx"): ConverterSpec(
         _pdf_to_pptx_handler,
@@ -420,24 +432,37 @@ def _merge_files_impl(
         return text_to_pptx(combined), "merged.pptx", MIME_PPTX
 
     if target in ("png", "jpeg"):
-        all_images: list[Image.Image] = []
-        for file_bytes, source, _ in items:
-            check_deadline("Merge exceeded time budget. Try fewer or smaller files.")
-            if source in ("png", "jpeg"):
-                all_images.append(load_oriented_image(file_bytes))
-            else:
-                pdf_bytes = _to_pdf_bytes(file_bytes, source)
-                all_images.extend(
-                    render_pdf_pages(
-                        pdf_bytes,
-                        scale=effective_render_scale(settings.pdf_render_scale),
-                    )
+        render_scale = effective_render_scale(settings.pdf_render_scale)
+
+        def _merged_image_stream() -> Iterator[Image.Image]:
+            yielded = 0
+            for file_bytes, source, _ in items:
+                check_deadline(
+                    "Merge exceeded time budget. Try fewer or smaller files."
                 )
-            if len(all_images) > settings.max_pdf_pages:
-                raise ValidationError(
-                    f"Merged image count exceeds the {settings.max_pdf_pages}-page limit."
-                )
-        return pack_images(all_images, "merged", target)
+                if source in ("png", "jpeg"):
+                    yielded += 1
+                    if yielded > settings.max_pdf_pages:
+                        raise ValidationError(
+                            f"Merged image count exceeds the {settings.max_pdf_pages}-page limit.",
+                            code="TOO_MANY_PAGES",
+                        )
+                    yield load_oriented_image(file_bytes)
+                else:
+                    pdf_bytes = _to_pdf_bytes(file_bytes, source)
+                    for page_img in iter_pdf_pages(pdf_bytes, scale=render_scale):
+                        yielded += 1
+                        if yielded > settings.max_pdf_pages:
+                            page_img.close()
+                            raise ValidationError(
+                                f"Merged image count exceeds the {settings.max_pdf_pages}-page limit.",
+                                code="TOO_MANY_PAGES",
+                            )
+                        yield page_img
+
+        return pack_images_iter(
+            _merged_image_stream(), "merged", target, owns_images=True
+        )
 
     raise ValidationError(f"Unsupported merge target format: {target}")
 
@@ -472,5 +497,6 @@ def get_formats_payload() -> dict[str, Any]:
             "strip_metadata": True,
             "image_resize": True,
             "pdf_rotate": True,
+            "conversion_warnings": True,
         },
     }

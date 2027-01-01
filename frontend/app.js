@@ -136,6 +136,57 @@ function hideRetry() {
   retryBtn.classList.add("hidden");
 }
 
+function getRuntimeWarningsEl() {
+  return document.getElementById("runtimeWarnings");
+}
+
+function clearRuntimeWarnings() {
+  const el = getRuntimeWarningsEl();
+  if (!el) return;
+  el.replaceChildren();
+  el.classList.add("hidden");
+}
+
+function parseConversionWarnings(rawHeader) {
+  if (!rawHeader) return [];
+  try {
+    const parsed = JSON.parse(rawHeader);
+    return Array.isArray(parsed) ? parsed.filter((w) => w && typeof w.message === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function showRuntimeWarnings(warnings, { fallback = false, editable = "" } = {}) {
+  const el = getRuntimeWarningsEl();
+  if (!el || !warnings.length) {
+    clearRuntimeWarnings();
+    return;
+  }
+  el.replaceChildren();
+  const heading = document.createElement("strong");
+  if (editable === "false" || warnings.some((w) => w.editable === false)) {
+    heading.textContent = fallback
+      ? "Fallback used — output is not editable text:"
+      : "Output notice — image-based (not editable text):";
+  } else if (fallback || warnings.some((w) => w.fallback_used)) {
+    heading.textContent = "Conversion fallback notice:";
+  } else {
+    heading.textContent = "Conversion notice:";
+  }
+  el.appendChild(heading);
+
+  const list = document.createElement("ul");
+  list.className = "runtime-warning-list";
+  warnings.forEach((warning) => {
+    const li = document.createElement("li");
+    li.textContent = warning.message;
+    list.appendChild(li);
+  });
+  el.appendChild(list);
+  el.classList.remove("hidden");
+}
+
 function hasQueuedPdf() {
   return selectedFiles.some((item) => getExt(item.file.name) === "pdf");
 }
@@ -215,12 +266,16 @@ function qualityPresetForMode(activeMode) {
 }
 
 function syncOcrLangRow() {
-  const usesOcr =
-    targetFormat === "txt" &&
-    selectedFiles.some((item) => {
-      const ext = getExt(item.file.name);
+  const usesOcr = selectedFiles.some((item) => {
+    const ext = getExt(item.file.name);
+    if (targetFormat === "txt") {
       return ext === "png" || ext === "jpeg" || (ext === "pdf" && conversionMode === "ocr");
-    });
+    }
+    if (targetFormat === "docx") {
+      return ext === "pdf" && (conversionMode === "ocr" || conversionMode === "editable");
+    }
+    return false;
+  });
   ocrLangRow.classList.toggle("hidden", !usesOcr);
   ocrLangSelect.replaceChildren();
   ocrLanguages.forEach((lang) => {
@@ -719,6 +774,7 @@ async function runConversion() {
   if (activeJob || !selectedFiles.length) return;
 
   hideRetry();
+  clearRuntimeWarnings();
   clearFieldError(pdfPasswordInput);
   clearFieldError(pageRangeInput);
   clearFieldError(maxDimInput);
@@ -908,22 +964,70 @@ async function runConversion() {
       ? `converted_${targetFormat}s.zip`
       : `output.${targetFormat}`;
 
+  let warningCount = 0;
+  let fallbackUsed = res.headers.conversionFallback === "true";
+  let editableHeader = res.headers.conversionEditable || "";
+
   if (mode === "batch") {
     const manifest = await extractManifestFromZip(res.blob);
     lastManifest = manifest;
     renderManifestView(manifestPanel, manifestSummary, manifestItems, manifest);
+    if (manifest && Array.isArray(manifest.items)) {
+      const batchWarnings = [];
+      manifest.items.forEach((entry) => {
+        if (!Array.isArray(entry.warnings)) return;
+        entry.warnings.forEach((w) => {
+          if (!w || typeof w.message !== "string") return;
+          if (w.fallback_used) fallbackUsed = true;
+          if (w.editable === false) editableHeader = "false";
+          batchWarnings.push({
+            ...w,
+            message: `${entry.output_file || entry.input_name || `Item ${entry.index}`}: ${w.message}`,
+          });
+        });
+      });
+      warningCount = Number(manifest.warning_count || batchWarnings.length);
+      if (batchWarnings.length > 0) {
+        showRuntimeWarnings(batchWarnings, {
+          fallback: fallbackUsed,
+          editable: editableHeader,
+        });
+      }
+    }
+  } else {
+    const headerWarnings = parseConversionWarnings(res.headers.conversionWarnings);
+    warningCount = headerWarnings.length;
+    if (headerWarnings.length > 0) {
+      showRuntimeWarnings(headerWarnings, {
+        fallback: fallbackUsed,
+        editable: editableHeader,
+      });
+    }
   }
 
   selectedFiles.forEach((item) => {
     item.progress = 100;
     item.state = "done";
-    item.statusText = "Done";
+    item.statusText = warningCount > 0 ? "Done (with warning)" : "Done";
   });
   triggerBlobDownload(res.blob, filename);
   const outFmt = filename.toLowerCase().endsWith(".zip") ? "zip" : targetFormat;
-  recordHistory(filename, res.blob, outFmt, true, "Done");
+  const note =
+    warningCount > 0
+      ? editableHeader === "false"
+        ? "Image-based (not editable)"
+        : `${warningCount} warning${warningCount === 1 ? "" : "s"}`
+      : "Done";
+  recordHistory(filename, res.blob, outFmt, true, note);
   clearPasswordInput();
-  setStatus(`Done! Downloaded ${filename}.`, "success");
+  if (warningCount > 0) {
+    setStatus(
+      `Done with ${warningCount} warning${warningCount === 1 ? "" : "s"}. Downloaded ${filename}.`,
+      "success"
+    );
+  } else {
+    setStatus(`Done! Downloaded ${filename}.`, "success");
+  }
   renderFiles();
 }
 
@@ -1040,6 +1144,7 @@ clearQueueBtn.addEventListener("click", () => {
   clearFieldError(maxDimInput);
   clearFieldError(outputNameInput);
   hideRetry();
+  clearRuntimeWarnings();
   setStatus("");
   renderFiles();
 });

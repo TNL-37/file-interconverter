@@ -40,7 +40,15 @@ _ALLOWED_OCR_LANG_IDS: frozenset[str] = frozenset(
 MAX_PAGE_RANGE_TOKENS = 50
 _PAGE_RANGE_TOKEN_RE = re.compile(r"^(\d+)(?:\s*-\s*(\d+))?$")
 
-SUPPORTED_MODES: tuple[str, ...] = ("standard", "ocr", "high_quality", "fast")
+SUPPORTED_MODES: tuple[str, ...] = (
+    "standard",
+    "ocr",
+    "high_quality",
+    "fast",
+    "auto",
+    "editable",
+    "layout",
+)
 
 MODE_CATALOG: tuple[dict[str, str], ...] = (
     {
@@ -62,6 +70,21 @@ MODE_CATALOG: tuple[dict[str, str], ...] = (
         "id": "fast",
         "label": "Fast",
         "description": "Lower DPI rendering (down to 0.75x) for quicker previews.",
+    },
+    {
+        "id": "auto",
+        "label": "Auto",
+        "description": "Uses structured PDF-to-DOCX conversion with transparent image fallback if needed.",
+    },
+    {
+        "id": "editable",
+        "label": "Editable Document",
+        "description": "Prioritizes editable text in DOCX (falls back to text/OCR extraction, never image-only pages).",
+    },
+    {
+        "id": "layout",
+        "label": "Preserve Layout",
+        "description": "Embeds each PDF page as a visual image inside DOCX (non-editable layout preservation).",
     },
 )
 
@@ -89,6 +112,9 @@ _active_ocr_lang: ContextVar[str] = ContextVar(
 )
 _active_max_dim: ContextVar[int | None] = ContextVar(
     "active_image_max_dim", default=None
+)
+_active_warnings: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "active_conversion_warnings", default=None
 )
 
 
@@ -373,3 +399,50 @@ def validate_pdf_rotation(raw: str | None) -> int | None:
             code="VALIDATION_ERROR",
         )
     return value
+
+
+@contextmanager
+def conversion_warnings_context() -> Iterator[list[dict[str, Any]]]:
+    """Collect structured warnings emitted during a conversion execution."""
+    bucket: list[dict[str, Any]] = []
+    token = _active_warnings.set(bucket)
+    try:
+        yield bucket
+    finally:
+        _active_warnings.reset(token)
+
+
+def add_conversion_warning(
+    code: str,
+    message: str,
+    *,
+    severity: str = "warning",
+    editable: bool | None = None,
+    fallback_used: bool = False,
+) -> dict[str, Any]:
+    """Append a structured warning to the active conversion context, if any."""
+    entry: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "severity": severity,
+        "fallback_used": fallback_used,
+    }
+    if editable is not None:
+        entry["editable"] = editable
+    bucket = _active_warnings.get()
+    if bucket is not None:
+        bucket.append(entry)
+    return entry
+
+
+def get_conversion_warnings() -> list[dict[str, Any]]:
+    """Return a copy of warnings collected in the active conversion context."""
+    bucket = _active_warnings.get()
+    if not bucket:
+        return []
+    return [dict(item) for item in bucket]
+
+
+def has_active_warnings_context() -> bool:
+    """Return True when a conversion warning collector is already bound."""
+    return _active_warnings.get() is not None

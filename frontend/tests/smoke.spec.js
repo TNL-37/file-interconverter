@@ -672,3 +672,140 @@ test("pre-flight validation blocks bad inputs and syncs ARIA state before upload
   await expect(page.locator("#status")).toContainText("100 and 4096");
   expect(convertCalls).toBe(0);
 });
+
+test("surfaces PDF fallback warning header and batch manifest warnings", async ({ page }) => {
+  await page.route("**/health", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: "ok" }),
+    })
+  );
+  await page.route("**/formats", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        formats: ["pdf", "docx", "txt"],
+        matrix: [
+          {
+            source: "pdf",
+            target: "docx",
+            engine: "pdf2docx",
+            lossy: true,
+            warning: "Complex layouts may differ.",
+            modes: ["standard", "auto", "editable", "layout", "ocr"],
+          },
+        ],
+        modes: [
+          { id: "standard", label: "Standard", description: "Balanced default." },
+          { id: "auto", label: "Auto", description: "Structured with fallback." },
+          { id: "editable", label: "Editable Document", description: "Editable text priority." },
+          { id: "layout", label: "Preserve Layout", description: "Image-only pages." },
+          { id: "ocr", label: "Force OCR", description: "OCR extraction." },
+        ],
+        image_quality: { min: 10, max: 100, default: 85 },
+        image_max_dim: { min: 100, max: 4096 },
+        ocr_languages: [
+          { id: "eng", label: "English" },
+          { id: "hin", label: "Hindi" },
+        ],
+        merge_warnings: {},
+        limits: {
+          max_file_size_bytes: 15 * 1024 * 1024,
+          max_file_size_mb: 15,
+          max_pdf_pages: 30,
+          max_batch_files: 5,
+          max_batch_total_bytes: 50 * 1024 * 1024,
+          max_batch_total_mb: 50,
+          max_image_pixels: 25000000,
+        },
+        features: { ocr: true, libreoffice: true, pdf2docx: true },
+      }),
+    })
+  );
+
+  const fallbackWarning = [
+    {
+      code: "PDF_DOCX_IMAGE_FALLBACK",
+      message:
+        "Structured PDF-to-DOCX conversion failed; output contains rasterized page images, not editable text.",
+      severity: "warning",
+      editable: false,
+      fallback_used: true,
+    },
+  ];
+  await page.route("**/convert", (route) =>
+    route.fulfill({
+      status: 200,
+      headers: {
+        "access-control-expose-headers":
+          "Content-Disposition, X-Request-ID, X-Conversion-Warnings, X-Conversion-Fallback, X-Conversion-Editable",
+        "content-disposition": 'attachment; filename="scan.docx"',
+        "x-conversion-warnings": JSON.stringify(fallbackWarning),
+        "x-conversion-fallback": "true",
+        "x-conversion-editable": "false",
+      },
+      contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      body: Buffer.from("PK\x03\x04fake-docx"),
+    })
+  );
+
+  const warnBatchZip = makeStoredZipWithManifest({
+    target_format: "docx",
+    total: 1,
+    succeeded: 1,
+    failed: 0,
+    warning_count: 1,
+    items: [
+      {
+        index: 1,
+        input_name: "scan.pdf",
+        source_format: "pdf",
+        output_file: "scan.docx",
+        status: "ok",
+        error_code: null,
+        message: null,
+        warnings: fallbackWarning,
+      },
+    ],
+  });
+  await page.route("**/convert-batch", (route) =>
+    route.fulfill({
+      status: 200,
+      headers: {
+        "access-control-expose-headers": "Content-Disposition",
+        "content-disposition": 'attachment; filename="converted_docxs.zip"',
+      },
+      contentType: "application/zip",
+      body: warnBatchZip,
+    })
+  );
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready", { timeout: 10000 });
+  await page.locator('#targetFormatPills .pill-btn[data-target="docx"]').click();
+  await page.locator("#fileInput").setInputFiles({
+    name: "scan.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await page.locator("#convertBtn").click();
+
+  await expect(page.locator("#runtimeWarnings")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator("#runtimeWarnings")).toContainText("not editable text");
+  await expect(page.locator("#runtimeWarnings")).toContainText("rasterized page images");
+
+  await page.locator('.nav-tab[data-nav="batch"]').click();
+  await page.locator("#fileInput").setInputFiles({
+    name: "scan.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await page.locator("#convertBtn").click();
+
+  await expect(page.locator("#manifestPanel")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator("#manifestSummary")).toContainText("1 warning");
+  await expect(page.locator("#manifestItems")).toContainText("FALLBACK");
+  await expect(page.locator("#manifestItems")).toContainText("Not editable text");
+});

@@ -6,8 +6,8 @@ from io import BytesIO
 import importlib.util
 import json
 import logging
-import re
 import shutil
+import tempfile
 import time
 from typing import Any
 import zipfile
@@ -24,6 +24,7 @@ from converters import (
     ConversionTimeoutError,
     ServiceBusyError,
     conversion_deadline,
+    conversion_warnings_context,
     convert_file,
     get_formats_payload,
     merge_files,
@@ -47,6 +48,12 @@ from rate_limit import (
     extract_retry_after_seconds,
     get_client_ip_from_request,
     warn_if_memory_storage,
+)
+from utilities.filenames import (
+    RESERVED_ZIP_NAMES,
+    apply_custom_output_name,
+    sanitize_download_filename,
+    unique_filename,
 )
 from validators import (
     SUPPORTED_FORMATS,
@@ -72,6 +79,9 @@ CORS(
         "X-RateLimit-Limit",
         "X-RateLimit-Remaining",
         "X-RateLimit-Reset",
+        "X-Conversion-Warnings",
+        "X-Conversion-Fallback",
+        "X-Conversion-Editable",
     ],
 )
 
@@ -92,8 +102,6 @@ limiter = Limiter(
     headers_enabled=False,
 )
 
-_UNSAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
-_UNSAFE_EXT_RE = re.compile(r"[^A-Za-z0-9]+")
 _ALLOWED_CTX_KEYS = {
     "source_format",
     "target_format",
@@ -249,39 +257,33 @@ def finalize_response_and_log(response: Response) -> Response:
     return response
 
 
-def apply_custom_output_name(default_filename: str, raw_custom_name: str | None) -> str:
-    """Apply a sanitized custom output stem while preserving the server extension."""
-    if raw_custom_name is None or not raw_custom_name.strip():
-        return default_filename
-    safe_default = sanitize_download_filename(default_filename)
-    ext = safe_default.rsplit(".", 1)[1] if "." in safe_default else ""
-    cleaned = raw_custom_name.strip().replace("\\", "/").split("/")[-1]
-    cleaned = re.sub(r"[\x00-\x1f\x7f]+", "_", cleaned).strip()
-    if ext and cleaned.lower().endswith(f".{ext}"):
-        cleaned = cleaned[: -(len(ext) + 1)]
-    safe_stem = _UNSAFE_STEM_RE.sub("_", cleaned).strip("._-")[:100]
-    if not safe_stem:
-        return safe_default
-    return f"{safe_stem}.{ext}" if ext else safe_stem
+def _attach_warning_headers(
+    resp: Response, warnings: list[dict[str, Any]] | None
+) -> None:
+    if not warnings:
+        return
+    compact = json.dumps(warnings[:10], separators=(",", ":"), ensure_ascii=True)
+    if len(compact) > 3500:
+        compact = json.dumps(warnings[:3], separators=(",", ":"), ensure_ascii=True)
+    resp.headers["X-Conversion-Warnings"] = compact
+    if any(bool(item.get("fallback_used")) for item in warnings):
+        resp.headers["X-Conversion-Fallback"] = "true"
+    editable_flags = [
+        item["editable"] for item in warnings if isinstance(item.get("editable"), bool)
+    ]
+    if editable_flags:
+        resp.headers["X-Conversion-Editable"] = (
+            "false" if False in editable_flags else "true"
+        )
 
 
-def sanitize_download_filename(filename: str, fallback: str = "output") -> str:
-    """Return a safe ASCII filename free of path separators and header controls."""
-    cleaned = filename.replace("\\", "/").split("/")[-1]
-    cleaned = re.sub(r"[\x00-\x1f\x7f]+", "_", cleaned).strip()
-    if "." in cleaned:
-        raw_stem, raw_ext = cleaned.rsplit(".", 1)
-    else:
-        raw_stem, raw_ext = cleaned, ""
-
-    safe_stem = _UNSAFE_STEM_RE.sub("_", raw_stem).strip("._-")[:100]
-    safe_ext = _UNSAFE_EXT_RE.sub("", raw_ext.lower())[:16]
-    if not safe_stem:
-        safe_stem = fallback
-    return f"{safe_stem}.{safe_ext}" if safe_ext else safe_stem
-
-
-def build_response(data: bytes, filename: str, mimetype: str) -> Response:
+def build_response(
+    data: bytes,
+    filename: str,
+    mimetype: str,
+    *,
+    warnings: list[dict[str, Any]] | None = None,
+) -> Response:
     """Build a download response with sanitized Content-Disposition and safety headers."""
     safe_name = sanitize_download_filename(filename)
     resp = send_file(
@@ -293,6 +295,7 @@ def build_response(data: bytes, filename: str, mimetype: str) -> Response:
     resp.headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    _attach_warning_headers(resp, warnings)
     return resp
 
 
@@ -358,6 +361,7 @@ def _make_manifest_item(
     status: str,
     error_code: str | None = None,
     message: str | None = None,
+    warnings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Create a structured batch manifest entry."""
     safe_code = None
@@ -372,6 +376,7 @@ def _make_manifest_item(
         "status": status,
         "error_code": safe_code,
         "message": safe_message,
+        "warnings": list(warnings) if warnings else [],
     }
 
 
@@ -509,22 +514,23 @@ def convert() -> Response | tuple[Response, int]:
                     code="VALIDATION_ERROR",
                 )
             file_bytes = select_pdf_pages(file_bytes, page_range)
-        data, download_name, mimetype = convert_file(
-            file_bytes,
-            source,
-            target,
-            base_name,
-            mode=mode,
-            quality=quality,
-            ocr_lang=ocr_lang,
-            max_dim=max_dim,
-        )
+        with conversion_warnings_context() as conv_warnings:
+            data, download_name, mimetype = convert_file(
+                file_bytes,
+                source,
+                target,
+                base_name,
+                mode=mode,
+                quality=quality,
+                ocr_lang=ocr_lang,
+                max_dim=max_dim,
+            )
         if target == "pdf" and rotate is not None:
             data = rotate_pdf_pages(data, rotate)
         if target == "pdf" and strip_metadata:
             data = strip_pdf_metadata(data)
         download_name = apply_custom_output_name(download_name, custom_output)
-        return build_response(data, download_name, mimetype)
+        return build_response(data, download_name, mimetype, warnings=conv_warnings)
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))
@@ -601,124 +607,140 @@ def convert_batch() -> Response | tuple[Response, int]:
     seen_sources: set[str] = set()
     succeeded = 0
     failed = 0
-    used_names: set[str] = {"manifest.json"}
-    zip_buf = BytesIO()
+    used_names: set[str] = {name.casefold() for name in RESERVED_ZIP_NAMES}
+    warning_count = 0
+    zip_spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
 
-    with (
-        conversion_deadline(deadline),
-        zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf,
-    ):
-        for idx, (file_storage, raw_bytes) in enumerate(uploads, 1):
-            safe_input = sanitize_download_filename(
-                file_storage.filename or "", fallback=f"file_{idx}"
-            )
-            if time.monotonic() >= deadline:
-                failed += 1
-                manifest_items.append(
-                    _make_manifest_item(
-                        idx,
-                        safe_input,
-                        None,
-                        None,
-                        "error",
-                        "TIMEOUT",
-                        "Batch time budget exceeded.",
-                    )
+    try:
+        with (
+            conversion_deadline(deadline),
+            zipfile.ZipFile(zip_spool, "w", zipfile.ZIP_DEFLATED) as zf,
+        ):
+            for idx, (file_storage, raw_bytes) in enumerate(uploads, 1):
+                safe_input = sanitize_download_filename(
+                    file_storage.filename or "", fallback=f"file_{idx}"
                 )
-                continue
+                if time.monotonic() >= deadline:
+                    failed += 1
+                    manifest_items.append(
+                        _make_manifest_item(
+                            idx,
+                            safe_input,
+                            None,
+                            None,
+                            "error",
+                            "TIMEOUT",
+                            "Batch time budget exceeded.",
+                        )
+                    )
+                    continue
 
-            source: str | None = None
-            try:
-                file_bytes, source, base_name = _parse_and_validate_upload(
-                    file_storage, pre_read_bytes=raw_bytes, password=pdf_password
-                )
-                seen_sources.add(source)
-                data, out_name, _ = convert_file(
-                    file_bytes,
-                    source,
-                    target,
-                    base_name,
-                    mode=mode,
-                    quality=quality,
-                    ocr_lang=ocr_lang,
-                    max_dim=max_dim,
-                )
-                if target == "pdf" and rotate is not None:
-                    data = rotate_pdf_pages(data, rotate)
-                if target == "pdf" and strip_metadata:
-                    data = strip_pdf_metadata(data)
-                safe_out = sanitize_download_filename(out_name, fallback=f"file_{idx}")
-                if safe_out in used_names:
-                    if "." in safe_out:
-                        stem, ext = safe_out.rsplit(".", 1)
-                        safe_out = f"{stem}_{idx}.{ext}"
-                    else:
-                        safe_out = f"{safe_out}_{idx}"
-                used_names.add(safe_out)
-                zf.writestr(safe_out, data)
-                succeeded += 1
-                manifest_items.append(
-                    _make_manifest_item(idx, safe_input, source, safe_out, "ok")
-                )
-            except ValidationError as exc:
-                failed += 1
-                manifest_items.append(
-                    _make_manifest_item(
-                        idx,
-                        safe_input,
-                        source,
-                        None,
-                        "error",
-                        exc.code,
-                        str(exc),
+                source: str | None = None
+                try:
+                    file_bytes, source, base_name = _parse_and_validate_upload(
+                        file_storage, pre_read_bytes=raw_bytes, password=pdf_password
                     )
-                )
-            except ServiceBusyError:
-                failed += 1
-                manifest_items.append(
-                    _make_manifest_item(
-                        idx,
-                        safe_input,
-                        source,
-                        None,
-                        "error",
-                        "SERVICE_BUSY",
+                    seen_sources.add(source)
+                    with conversion_warnings_context() as item_warnings:
+                        data, out_name, _ = convert_file(
+                            file_bytes,
+                            source,
+                            target,
+                            base_name,
+                            mode=mode,
+                            quality=quality,
+                            ocr_lang=ocr_lang,
+                            max_dim=max_dim,
+                        )
+                    if target == "pdf" and rotate is not None:
+                        data = rotate_pdf_pages(data, rotate)
+                    if target == "pdf" and strip_metadata:
+                        data = strip_pdf_metadata(data)
+                    safe_out = unique_filename(
+                        out_name,
+                        used_names,
+                        fallback=f"file_{idx}",
+                        reserved=RESERVED_ZIP_NAMES,
+                        allow_unicode=True,
                     )
-                )
-            except ConversionTimeoutError:
-                failed += 1
-                manifest_items.append(
-                    _make_manifest_item(
-                        idx,
-                        safe_input,
-                        source,
-                        None,
-                        "error",
-                        "TIMEOUT",
+                    zf.writestr(safe_out, data)
+                    succeeded += 1
+                    warning_count += len(item_warnings)
+                    manifest_items.append(
+                        _make_manifest_item(
+                            idx,
+                            safe_input,
+                            source,
+                            safe_out,
+                            "ok",
+                            warnings=item_warnings,
+                        )
                     )
-                )
-            except Exception as exc:
-                failed += 1
-                _set_log_ctx(error_type=type(exc).__name__)
-                manifest_items.append(
-                    _make_manifest_item(
-                        idx,
-                        safe_input,
-                        source,
-                        None,
-                        "error",
-                        "CONVERSION_FAILED",
+                except ValidationError as exc:
+                    failed += 1
+                    manifest_items.append(
+                        _make_manifest_item(
+                            idx,
+                            safe_input,
+                            source,
+                            None,
+                            "error",
+                            exc.code,
+                            str(exc),
+                        )
                     )
-                )
+                except ServiceBusyError:
+                    failed += 1
+                    manifest_items.append(
+                        _make_manifest_item(
+                            idx,
+                            safe_input,
+                            source,
+                            None,
+                            "error",
+                            "SERVICE_BUSY",
+                        )
+                    )
+                except ConversionTimeoutError:
+                    failed += 1
+                    manifest_items.append(
+                        _make_manifest_item(
+                            idx,
+                            safe_input,
+                            source,
+                            None,
+                            "error",
+                            "TIMEOUT",
+                        )
+                    )
+                except Exception as exc:
+                    failed += 1
+                    _set_log_ctx(error_type=type(exc).__name__)
+                    manifest_items.append(
+                        _make_manifest_item(
+                            idx,
+                            safe_input,
+                            source,
+                            None,
+                            "error",
+                            "CONVERSION_FAILED",
+                        )
+                    )
 
-        manifest = {
-            "target_format": target,
-            "total": len(uploads),
-            "succeeded": succeeded,
-            "failed": failed,
-            "items": manifest_items,
-        }
-        zf.writestr("manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
+            manifest = {
+                "target_format": target,
+                "total": len(uploads),
+                "succeeded": succeeded,
+                "failed": failed,
+                "warning_count": warning_count,
+                "items": manifest_items,
+            }
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
+
+        zip_spool.seek(0)
+        zip_bytes = zip_spool.read()
+    finally:
+        zip_spool.close()
 
     batch_source = (
         next(iter(seen_sources))
@@ -732,7 +754,7 @@ def convert_batch() -> Response | tuple[Response, int]:
         outcome="ok" if failed == 0 else "partial_error",
     )
     zip_name = apply_custom_output_name(f"converted_{target}s.zip", custom_output)
-    return build_response(zip_buf.getvalue(), zip_name, "application/zip")
+    return build_response(zip_bytes, zip_name, "application/zip")
 
 
 @app.route("/merge", methods=["POST"])
@@ -804,20 +826,21 @@ def merge() -> Response | tuple[Response, int]:
             sources = {src for _, src, _ in validated}
             merge_source = next(iter(sources)) if len(sources) == 1 else "mixed"
             _set_log_ctx(source_format=merge_source)
-            data, download_name, mimetype = merge_files(
-                validated,
-                target,
-                mode=mode,
-                quality=quality,
-                ocr_lang=ocr_lang,
-                max_dim=max_dim,
-            )
+            with conversion_warnings_context() as merge_warnings:
+                data, download_name, mimetype = merge_files(
+                    validated,
+                    target,
+                    mode=mode,
+                    quality=quality,
+                    ocr_lang=ocr_lang,
+                    max_dim=max_dim,
+                )
         if target == "pdf" and rotate is not None:
             data = rotate_pdf_pages(data, rotate)
         if target == "pdf" and strip_metadata:
             data = strip_pdf_metadata(data)
         download_name = apply_custom_output_name(download_name, custom_output)
-        return build_response(data, download_name, mimetype)
+        return build_response(data, download_name, mimetype, warnings=merge_warnings)
     except ValidationError as exc:
         _record_error_code(exc.code)
         return error_response(exc.code, str(exc))

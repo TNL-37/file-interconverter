@@ -218,7 +218,10 @@ export function renderManifestView(panel, summaryEl, listEl, manifest) {
     return;
   }
   panel.classList.remove("hidden");
-  summaryEl.textContent = `${manifest.succeeded} succeeded · ${manifest.failed} failed · ${manifest.total} total → ${String(manifest.target_format || "").toUpperCase()}`;
+  const warningsTotal = Number(manifest.warning_count || 0);
+  const warnSuffix =
+    warningsTotal > 0 ? ` · ${warningsTotal} warning${warningsTotal === 1 ? "" : "s"}` : "";
+  summaryEl.textContent = `${manifest.succeeded} succeeded · ${manifest.failed} failed${warnSuffix} · ${manifest.total} total → ${String(manifest.target_format || "").toUpperCase()}`;
   listEl.replaceChildren();
 
   manifest.items.forEach((entry) => {
@@ -230,11 +233,23 @@ export function renderManifestView(panel, summaryEl, listEl, manifest) {
     const name = document.createElement("span");
     name.className = "manifest-item-name";
     name.textContent = entry.output_file || entry.input_name || `Item ${entry.index}`;
+
+    const badges = document.createElement("div");
+    badges.className = "manifest-item-badges";
+    const itemWarnings = Array.isArray(entry.warnings) ? entry.warnings : [];
+    if (entry.status === "ok" && itemWarnings.length > 0) {
+      const warnPill = document.createElement("span");
+      warnPill.className = "badge-warn";
+      warnPill.textContent = itemWarnings.some((w) => w && w.fallback_used) ? "FALLBACK" : "WARN";
+      badges.appendChild(warnPill);
+    }
     const pill = document.createElement("span");
     pill.className = entry.status === "ok" ? "badge-ok" : "badge-err";
     pill.textContent = entry.status === "ok" ? "OK" : entry.error_code || "ERROR";
+    badges.appendChild(pill);
+
     top.appendChild(name);
-    top.appendChild(pill);
+    top.appendChild(badges);
     li.appendChild(top);
 
     if (entry.message) {
@@ -243,6 +258,16 @@ export function renderManifestView(panel, summaryEl, listEl, manifest) {
       msg.textContent = entry.message;
       li.appendChild(msg);
     }
+
+    itemWarnings.forEach((warning) => {
+      if (!warning || !warning.message) return;
+      const wEl = document.createElement("small");
+      wEl.className = "manifest-warning";
+      const prefix = warning.editable === false ? "Not editable text — " : "";
+      wEl.textContent = `${prefix}${warning.message}`;
+      li.appendChild(wEl);
+    });
+
     listEl.appendChild(li);
   });
 }
