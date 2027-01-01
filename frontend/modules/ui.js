@@ -31,6 +31,7 @@ export function badgeClassForFormat(fmt) {
     "tiff",
     "heic",
     "heif",
+    "ico",
     "txt",
     "md",
     "html",
@@ -114,7 +115,13 @@ export function renderModeOptions(selectEl, hintEl, modeCatalog, allowedModes, a
   return nextMode;
 }
 
-export function renderMatrixRows(matrixBody, matrixRows, matrixFilter, onPickTarget) {
+export function renderMatrixRows(
+  matrixBody,
+  matrixRows,
+  matrixFilter,
+  onPickTarget,
+  searchQuery = ""
+) {
   matrixBody.replaceChildren();
   if (!matrixRows.length) {
     const tr = document.createElement("tr");
@@ -127,10 +134,16 @@ export function renderMatrixRows(matrixBody, matrixRows, matrixFilter, onPickTar
     return;
   }
 
-  const filtered =
-    matrixFilter === "all"
-      ? matrixRows
-      : matrixRows.filter((r) => r.source === matrixFilter || r.target === matrixFilter);
+  const q = String(searchQuery || "")
+    .trim()
+    .toLowerCase();
+  const filtered = matrixRows.filter((r) => {
+    const matchChip =
+      matrixFilter === "all" || r.source === matrixFilter || r.target === matrixFilter;
+    if (!matchChip) return false;
+    if (!q) return true;
+    return `${r.source} ${r.target} ${r.engine || ""} ${r.warning || ""}`.toLowerCase().includes(q);
+  });
 
   filtered.forEach((row) => {
     const tr = document.createElement("tr");
@@ -163,7 +176,7 @@ export function renderMatrixRows(matrixBody, matrixRows, matrixFilter, onPickTar
   });
 }
 
-export function renderLimitCards(container, limits, features) {
+export function renderLimitCards(container, limits, features, extra = {}) {
   container.replaceChildren();
   const cards = [
     ["Max File Size", `${limits.maxFileSizeMb} MB`],
@@ -174,6 +187,12 @@ export function renderLimitCards(container, limits, features) {
     ["OCR Engine", features.ocr ? "Enabled" : "Disabled"],
     ["LibreOffice", features.libreoffice ? "Enabled" : "Disabled"],
     ["PDF → DOCX", features.pdf2docx ? "Enabled" : "Disabled"],
+    ["Image Studio", features.imageEdit ? "Enabled" : "Local / Off"],
+    ["Conversion Routes", extra.routeCount ? `${extra.routeCount} pairs` : "—"],
+    [
+      "Async Queue",
+      features.queueMode && features.queueMode !== "off" ? features.queueMode.toUpperCase() : "Off",
+    ],
   ];
 
   cards.forEach(([label, value]) => {

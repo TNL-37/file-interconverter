@@ -119,6 +119,9 @@
           <button type="button" class="nav-tab" data-nav="merge" role="tab" aria-selected="false">
             Merge Files
           </button>
+          <button type="button" class="nav-tab" data-nav="edit" role="tab" aria-selected="false">
+            Edit Tools
+          </button>
           <button type="button" class="nav-tab" data-nav="matrix" role="tab" aria-selected="false">
             Formats Matrix
           </button>
@@ -331,7 +334,7 @@
               <input
                 id="fileInput"
                 type="file"
-                accept=".pdf,.docx,.pptx,.txt,.md,.html,.xlsx,.csv,.json,.png,.jpg,.jpeg,.webp,.avif,.bmp,.tiff,.tif,.heic,.heif"
+                accept=".pdf,.docx,.pptx,.txt,.md,.html,.xlsx,.csv,.json,.png,.jpg,.jpeg,.webp,.avif,.bmp,.tiff,.tif,.heic,.heif,.ico"
                 hidden
               />
               <div class="dropzone-icon" aria-hidden="true">
@@ -504,6 +507,22 @@
                       TXT
                     </button>
                   </div>
+                  <select
+                    id="moreTargetSelect"
+                    class="mode-select more-format-select"
+                    aria-label="More output formats"
+                  >
+                    <option value="">More…</option>
+                    <option value="avif">AVIF</option>
+                    <option value="bmp">BMP</option>
+                    <option value="tiff">TIFF</option>
+                    <option value="ico">ICO (Favicon)</option>
+                    <option value="md">Markdown (MD)</option>
+                    <option value="html">HTML</option>
+                    <option value="xlsx">Excel (XLSX)</option>
+                    <option value="csv">CSV</option>
+                    <option value="json">JSON</option>
+                  </select>
                 </div>
 
                 <div class="mode-row">
@@ -686,6 +705,13 @@
                 </p>
               </div>
               <div id="matrixFilterBanner" class="matrix-filter-wrap">
+                <input
+                  id="matrixSearchInput"
+                  type="search"
+                  class="output-name-input matrix-search-input"
+                  placeholder="Search format or engine (e.g. ico, csv, avif)…"
+                  aria-label="Search conversion matrix"
+                />
                 <span class="matrix-filter-label">Filter:</span>
                 <button
                   type="button"
@@ -788,6 +814,390 @@
                 If the backend runs on a free-tier sleeping instance, the first request after idle
                 periods may take ~40 seconds to wake up.
               </p>
+            </div>
+          </section>
+
+          <!-- Dedicated Edit Tools View (Image Studio & PDF Tools) -->
+          <section id="editToolsView" class="view-panel hidden" aria-label="Edit Tools Studio">
+            <div class="workspace-head">
+              <div>
+                <h1>Edit Tools Studio</h1>
+                <p class="workspace-sub">
+                  Crop, resize, rotate, flip, adjust quality, or compress/split PDFs in a dedicated
+                  workspace — separate from format conversion.
+                </p>
+              </div>
+              <div class="studio-subtabs" role="tablist" aria-label="Edit tool sections">
+                <button
+                  type="button"
+                  class="studio-subtab active"
+                  data-studio-tab="image"
+                  role="tab"
+                  aria-selected="true"
+                >
+                  Image Studio
+                </button>
+                <button
+                  type="button"
+                  class="studio-subtab"
+                  data-studio-tab="pdf"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  PDF Tools
+                </button>
+              </div>
+            </div>
+
+            <!-- Image Studio Panel -->
+            <div id="studioImagePanel" class="studio-panel">
+              <div
+                id="studioImgDrop"
+                class="dropzone studio-dropzone"
+                tabindex="0"
+                role="button"
+                aria-label="Drop or select an image to edit"
+              >
+                <input
+                  id="studioImgInput"
+                  type="file"
+                  accept=".png,.jpg,.jpeg,.webp,.avif,.bmp,.tiff,.tif,.ico,.heic,.heif"
+                  hidden
+                />
+                <p class="dropzone-title">Drop an image here or click to open in Image Studio</p>
+                <p class="dropzone-hint">
+                  PNG, JPEG, WebP edit locally in browser (zero upload) · AVIF, BMP, TIFF, ICO, HEIC
+                  use Server API
+                </p>
+              </div>
+
+              <div id="studioImgWorkspace" class="studio-grid hidden">
+                <div class="studio-preview-card">
+                  <div class="studio-canvas-frame">
+                    <canvas id="studioPreviewCanvas" aria-label="Live image edit preview"></canvas>
+                  </div>
+                  <p id="studioPreviewMeta" class="studio-meta"></p>
+                  <p id="studioImgResultMeta" class="studio-result-pill hidden"></p>
+                </div>
+
+                <div class="studio-controls-card">
+                  <div class="studio-field">
+                    <label class="dock-label" for="studioImgEngine">Processing Engine</label>
+                    <select id="studioImgEngine" class="mode-select">
+                      <option value="local">Local (Browser · Zero Upload)</option>
+                      <option value="server">Server API (/image/edit)</option>
+                    </select>
+                  </div>
+
+                  <div class="studio-field">
+                    <span class="dock-label">Transform (Rotate &amp; Flip)</span>
+                    <div class="studio-btn-row">
+                      <button id="studioRotLeftBtn" type="button" class="btn-ghost btn-sm">
+                        ↺ 90° L
+                      </button>
+                      <button id="studioRotRightBtn" type="button" class="btn-ghost btn-sm">
+                        ↻ 90° R
+                      </button>
+                      <button id="studioRot180Btn" type="button" class="btn-ghost btn-sm">
+                        180°
+                      </button>
+                      <button
+                        id="studioFlipHBtn"
+                        type="button"
+                        class="btn-ghost btn-sm"
+                        aria-pressed="false"
+                      >
+                        Flip H
+                      </button>
+                      <button
+                        id="studioFlipVBtn"
+                        type="button"
+                        class="btn-ghost btn-sm"
+                        aria-pressed="false"
+                      >
+                        Flip V
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="studio-field">
+                    <span class="dock-label">Crop Preset</span>
+                    <div class="studio-btn-row">
+                      <button
+                        type="button"
+                        class="fmt-chip studio-crop-preset active"
+                        data-crop-preset="full"
+                        aria-pressed="true"
+                      >
+                        Full
+                      </button>
+                      <button
+                        type="button"
+                        class="fmt-chip studio-crop-preset"
+                        data-crop-preset="1:1"
+                        aria-pressed="false"
+                      >
+                        1:1
+                      </button>
+                      <button
+                        type="button"
+                        class="fmt-chip studio-crop-preset"
+                        data-crop-preset="4:3"
+                        aria-pressed="false"
+                      >
+                        4:3
+                      </button>
+                      <button
+                        type="button"
+                        class="fmt-chip studio-crop-preset"
+                        data-crop-preset="16:9"
+                        aria-pressed="false"
+                      >
+                        16:9
+                      </button>
+                      <button
+                        type="button"
+                        class="fmt-chip studio-crop-preset"
+                        data-crop-preset="3:4"
+                        aria-pressed="false"
+                      >
+                        3:4
+                      </button>
+                    </div>
+                    <div class="studio-quad-grid">
+                      <label class="studio-mini-field">
+                        <span>X (px)</span>
+                        <input id="studioCropX" class="output-name-input" type="number" min="0" />
+                      </label>
+                      <label class="studio-mini-field">
+                        <span>Y (px)</span>
+                        <input id="studioCropY" class="output-name-input" type="number" min="0" />
+                      </label>
+                      <label class="studio-mini-field">
+                        <span>Width</span>
+                        <input id="studioCropW" class="output-name-input" type="number" min="1" />
+                      </label>
+                      <label class="studio-mini-field">
+                        <span>Height</span>
+                        <input id="studioCropH" class="output-name-input" type="number" min="1" />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="studio-field">
+                    <div class="studio-label-split">
+                      <span class="dock-label">Resize (px)</span>
+                      <label class="checkbox-inline">
+                        <input id="studioLockAspect" type="checkbox" checked />
+                        <span>Lock aspect</span>
+                      </label>
+                    </div>
+                    <div class="studio-pair-grid">
+                      <input
+                        id="studioWidthInput"
+                        class="output-name-input"
+                        type="number"
+                        min="1"
+                        max="8192"
+                        placeholder="Width px"
+                        aria-label="Output width in pixels"
+                      />
+                      <input
+                        id="studioHeightInput"
+                        class="output-name-input"
+                        type="number"
+                        min="1"
+                        max="8192"
+                        placeholder="Height px"
+                        aria-label="Output height in pixels"
+                      />
+                    </div>
+                    <div class="studio-btn-row">
+                      <button
+                        type="button"
+                        class="fmt-chip studio-size-preset"
+                        data-max-side="1920"
+                      >
+                        1920 px
+                      </button>
+                      <button
+                        type="button"
+                        class="fmt-chip studio-size-preset"
+                        data-max-side="1280"
+                      >
+                        1280 px
+                      </button>
+                      <button type="button" class="fmt-chip studio-size-preset" data-max-side="800">
+                        800 px
+                      </button>
+                      <button type="button" class="fmt-chip studio-size-preset" data-max-side="512">
+                        512 px
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="studio-pair-grid">
+                    <label class="studio-field">
+                      <span class="dock-label">Output Format</span>
+                      <select id="studioImgFormat" class="mode-select">
+                        <option value="keep">Keep original</option>
+                        <option value="png">PNG</option>
+                        <option value="jpeg">JPEG</option>
+                        <option value="webp">WebP</option>
+                        <option value="avif">AVIF (Server)</option>
+                        <option value="ico">ICO Favicon (Server)</option>
+                        <option value="bmp">BMP (Server)</option>
+                        <option value="tiff">TIFF (Server)</option>
+                      </select>
+                    </label>
+                    <label class="studio-field">
+                      <span class="dock-label">Output Filename</span>
+                      <input
+                        id="studioImgOutName"
+                        class="output-name-input"
+                        type="text"
+                        placeholder="Optional name"
+                      />
+                    </label>
+                  </div>
+
+                  <div class="studio-field">
+                    <div class="studio-label-split">
+                      <label class="dock-label" for="studioImgQuality">Quality / Compression</label>
+                      <span id="studioImgQualityVal" class="quality-value">80%</span>
+                    </div>
+                    <input
+                      id="studioImgQuality"
+                      class="quality-slider"
+                      type="range"
+                      min="10"
+                      max="100"
+                      step="1"
+                      value="80"
+                      aria-label="Output image compression quality"
+                    />
+                  </div>
+
+                  <div class="studio-toggles-row">
+                    <label class="checkbox-inline">
+                      <input id="studioGrayToggle" type="checkbox" />
+                      <span>Grayscale</span>
+                    </label>
+                    <label class="checkbox-inline">
+                      <input id="studioStripMetaToggle" type="checkbox" />
+                      <span>Strip metadata (Server)</span>
+                    </label>
+                  </div>
+
+                  <div class="studio-actions-row">
+                    <button id="studioResetBtn" type="button" class="btn-ghost btn-sm">
+                      Reset Edits
+                    </button>
+                    <button id="studioImgClearBtn" type="button" class="btn-ghost btn-sm" disabled>
+                      Clear Image
+                    </button>
+                    <button id="studioImgApplyBtn" type="button" class="btn-primary" disabled>
+                      Apply &amp; Download
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                id="studioImgStatus"
+                class="status-banner"
+                role="status"
+                aria-live="polite"
+              ></div>
+            </div>
+
+            <!-- PDF Tools Panel -->
+            <div id="studioPdfPanel" class="studio-panel hidden">
+              <div
+                id="studioPdfDrop"
+                class="dropzone studio-dropzone"
+                tabindex="0"
+                role="button"
+                aria-label="Drop or select a PDF for compression or splitting"
+              >
+                <input id="studioPdfInput" type="file" accept=".pdf" hidden />
+                <p class="dropzone-title">Drop a PDF here or click to load in PDF Tools</p>
+                <p id="studioPdfFileName" class="dropzone-hint">
+                  Compress embedded images &amp; streams, or split pages into separate PDFs (ZIP)
+                </p>
+              </div>
+
+              <div class="studio-pdf-cards">
+                <div class="studio-controls-card">
+                  <h2>Compress PDF</h2>
+                  <p class="workspace-sub">
+                    Reduces embedded image size while keeping searchable text intact.
+                  </p>
+                  <label class="studio-field">
+                    <span class="dock-label">Compression Preset</span>
+                    <select id="studioPdfLevel" class="mode-select">
+                      <option value="low">Low (High fidelity)</option>
+                      <option value="balanced" selected>Balanced (Recommended)</option>
+                      <option value="high">High (Smallest size)</option>
+                    </select>
+                  </label>
+                  <label class="studio-field">
+                    <span class="dock-label">Optional Image Quality (10–100)</span>
+                    <input
+                      id="studioPdfQuality"
+                      class="output-name-input"
+                      type="number"
+                      min="10"
+                      max="100"
+                      placeholder="Preset default"
+                    />
+                  </label>
+                  <button id="studioPdfCompressBtn" type="button" class="btn-primary" disabled>
+                    Compress &amp; Download
+                  </button>
+                </div>
+
+                <div class="studio-controls-card">
+                  <h2>Split PDF</h2>
+                  <p class="workspace-sub">
+                    Split a PDF into individual pages, custom groups, or N-page chunks (ZIP).
+                  </p>
+                  <label class="studio-field">
+                    <span class="dock-label">Split Mode</span>
+                    <select id="studioPdfSplitMode" class="mode-select">
+                      <option value="each">Each page</option>
+                      <option value="range">Custom ranges</option>
+                      <option value="every_n">Every N pages</option>
+                    </select>
+                  </label>
+                  <input
+                    id="studioPdfSplitRange"
+                    class="output-name-input hidden"
+                    type="text"
+                    placeholder="e.g. 1-2; 3-4; 5"
+                    aria-label="PDF split page ranges"
+                  />
+                  <input
+                    id="studioPdfSplitEvery"
+                    class="output-name-input hidden"
+                    type="number"
+                    min="1"
+                    max="100"
+                    value="2"
+                    aria-label="Pages per split chunk"
+                  />
+                  <button id="studioPdfSplitBtn" type="button" class="btn-primary" disabled>
+                    Split &amp; Download ZIP
+                  </button>
+                </div>
+              </div>
+
+              <div
+                id="studioPdfStatus"
+                class="status-banner"
+                role="status"
+                aria-live="polite"
+              ></div>
             </div>
           </section>
         </main>

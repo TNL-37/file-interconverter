@@ -18,6 +18,7 @@ import {
   revokeAllTrackedObjectUrls,
   runLocalJob,
 } from "./modules/local-processor.js";
+import { initEditStudio } from "./modules/edit-studio.js";
 import { extractManifestFromZip } from "./modules/zip.js";
 
 const APP_CONFIG = window.APP_CONFIG || {};
@@ -39,6 +40,7 @@ let matrixRows = [];
 let modeCatalog = [];
 let mergeWarnings = {};
 let matrixFilter = "all";
+let matrixSearch = "";
 
 let activeNav = "single";
 let mode = "single";
@@ -71,6 +73,10 @@ const themeDarkBtn = document.getElementById("themeDarkBtn");
 const workspaceView = document.getElementById("workspaceView");
 const matrixView = document.getElementById("matrixView");
 const limitsView = document.getElementById("limitsView");
+const editToolsView = document.getElementById("editToolsView");
+const appShell = document.querySelector(".app-shell");
+const moreTargetSelect = document.getElementById("moreTargetSelect");
+const matrixSearchInput = document.getElementById("matrixSearchInput");
 const workspaceTitle = document.getElementById("workspaceTitle");
 const workspaceSubtitle = document.getElementById("workspaceSubtitle");
 const clearQueueBtn = document.getElementById("clearQueueBtn");
@@ -547,30 +553,47 @@ function switchNav(nav) {
     t.setAttribute("aria-selected", String(active));
   });
 
+  if (appShell) appShell.classList.toggle("in-edit-mode", nav === "edit");
   if (nav === "single" || nav === "batch" || nav === "merge") {
     mode = nav;
     workspaceView.classList.remove("hidden");
     matrixView.classList.add("hidden");
     limitsView.classList.add("hidden");
+    if (editToolsView) editToolsView.classList.add("hidden");
     syncModeUi();
+  } else if (nav === "edit") {
+    workspaceView.classList.add("hidden");
+    matrixView.classList.add("hidden");
+    limitsView.classList.add("hidden");
+    if (editToolsView) editToolsView.classList.remove("hidden");
   } else if (nav === "matrix") {
     workspaceView.classList.add("hidden");
     matrixView.classList.remove("hidden");
     limitsView.classList.add("hidden");
+    if (editToolsView) editToolsView.classList.add("hidden");
     refreshMatrixView();
   } else if (nav === "limits") {
     workspaceView.classList.add("hidden");
     matrixView.classList.add("hidden");
     limitsView.classList.remove("hidden");
-    renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures);
+    if (editToolsView) editToolsView.classList.add("hidden");
+    renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures, {
+      routeCount: matrixRows.length,
+    });
   }
 }
 
 function refreshMatrixView() {
-  renderMatrixRows(matrixBody, matrixRows, matrixFilter, (pickedTarget) => {
-    setTargetFormat(pickedTarget);
-    switchNav("single");
-  });
+  renderMatrixRows(
+    matrixBody,
+    matrixRows,
+    matrixFilter,
+    (pickedTarget) => {
+      setTargetFormat(pickedTarget);
+      switchNav("single");
+    },
+    matrixSearch
+  );
 }
 
 function setTargetFormat(fmt) {
@@ -584,6 +607,10 @@ function setTargetFormat(fmt) {
   filterChips.forEach((chip) => {
     chip.classList.toggle("active", chip.dataset.fmt === fmt);
   });
+  if (moreTargetSelect) {
+    const isQuickPill = Array.from(targetPills).some((b) => b.dataset.target === fmt);
+    moreTargetSelect.value = isQuickPill ? "" : fmt;
+  }
   renderFiles();
 }
 
@@ -956,16 +983,39 @@ async function fetchFormatsMetadata() {
       maxImagePixels: Number(data.limits.max_image_pixels) || runtimeLimits.maxImagePixels,
     };
   }
+  if (Array.isArray(data.formats) && moreTargetSelect) {
+    const quickSet = new Set(Array.from(targetPills).map((b) => b.dataset.target));
+    const prev = moreTargetSelect.value;
+    moreTargetSelect.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "More…";
+    moreTargetSelect.appendChild(placeholder);
+    data.formats
+      .filter((f) => !quickSet.has(f))
+      .forEach((f) => {
+        const opt = document.createElement("option");
+        opt.value = f;
+        opt.textContent = f === "ico" ? "ICO (Favicon)" : f.toUpperCase();
+        moreTargetSelect.appendChild(opt);
+      });
+    moreTargetSelect.value = prev && !quickSet.has(prev) ? prev : "";
+  }
   if (data.features && typeof data.features === "object") {
     runtimeFeatures = {
       ocr: Boolean(data.features.ocr),
       libreoffice: Boolean(data.features.libreoffice),
       pdf2docx: Boolean(data.features.pdf2docx),
+      imageEdit: Boolean(data.features.image_edit),
+      queueMode: String(data.features.queue_mode || "off"),
     };
   }
   syncModeUi();
   if (activeNav === "matrix") refreshMatrixView();
-  if (activeNav === "limits") renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures);
+  if (activeNav === "limits")
+    renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures, {
+      routeCount: matrixRows.length,
+    });
 }
 
 async function runConversion() {
@@ -1250,6 +1300,17 @@ modeCards.forEach((card) => {
 targetPills.forEach((btn) => {
   btn.addEventListener("click", () => setTargetFormat(btn.dataset.target));
 });
+if (moreTargetSelect) {
+  moreTargetSelect.addEventListener("change", () => {
+    if (moreTargetSelect.value) setTargetFormat(moreTargetSelect.value);
+  });
+}
+if (matrixSearchInput) {
+  matrixSearchInput.addEventListener("input", () => {
+    matrixSearch = matrixSearchInput.value;
+    refreshMatrixView();
+  });
+}
 
 filterChips.forEach((chip) => {
   chip.addEventListener("click", () => {
@@ -1424,6 +1485,10 @@ window.addEventListener("beforeunload", () => {
 // Boot
 initTheme(themeLightBtn, themeDarkBtn);
 syncProcessingTargetUi();
+initEditStudio({
+  getApiBaseUrl: () => API_BASE_URL,
+  onRecordHistory: recordHistory,
+});
 syncModeUi();
 renderHistoryItems(recentList, emptyRecentState, clearHistoryBtn, recentHistory);
 renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures);

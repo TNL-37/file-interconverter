@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Expose-Headers":
-    "Content-Disposition, X-Request-ID, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining",
+    "Content-Disposition, X-Request-ID, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-Original-Size, X-Compressed-Size, X-Size-Reduction-Pct, X-Conversion-Warnings, X-Output-Dimensions",
 };
 
 function makeStoredZipWithManifest(manifestObj) {
@@ -963,4 +963,141 @@ test("local browser processing converts PNG to JPEG/WebP, merges, splits, and ro
   await expect(page.locator("#localSwitchConfirm")).toBeHidden();
   expect(uploadHits).toEqual([]);
   expect(cspViolations).toEqual([]);
+});
+
+test("edit tools studio crops, resizes, rotates locally and runs pdf tools cleanly", async ({
+  page,
+}) => {
+  await mockBaseEndpoints(page);
+  const cspViolations = [];
+  page.on("securitypolicyviolation", (e) => cspViolations.push(e));
+  let imageUploads = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().includes("/image/edit")) imageUploads += 1;
+  });
+
+  await page.route("**/pdf/compress", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/pdf",
+      headers: {
+        ...CORS_HEADERS,
+        "X-Original-Size": "1000",
+        "X-Compressed-Size": "450",
+        "X-Size-Reduction-Pct": "55",
+      },
+      body: Buffer.from("%PDF-1.4\n%%EOF"),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+
+  await page.locator('.nav-tab[data-nav="edit"]').click();
+  await expect(page.locator("#workspaceView")).toBeHidden();
+  await expect(page.locator("#editToolsView")).toBeVisible();
+
+  const makePng = (w, h) => {
+    const crc32 = (buf) => {
+      let crc = 0xffffffff;
+      for (let i = 0; i < buf.length; i += 1) {
+        crc ^= buf[i];
+        for (let b = 0; b < 8; b += 1) {
+          crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+        }
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      const t = Buffer.from(type, "ascii");
+      const c = Buffer.alloc(4);
+      c.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+      return Buffer.concat([len, t, data, c]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    const rowLen = 1 + w * 4;
+    const raw = Buffer.alloc(rowLen * h);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const px = y * rowLen + 1 + x * 4;
+        raw[px] = 40;
+        raw[px + 1] = 150;
+        raw[px + 2] = 230;
+        raw[px + 3] = 255;
+      }
+    }
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", ihdr),
+      chunk("IDAT", zlib.deflateSync(raw)),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+  };
+
+  await page.locator("#studioImgInput").setInputFiles({
+    name: "banner.png",
+    mimeType: "image/png",
+    buffer: makePng(160, 80),
+  });
+  await expect(page.locator("#studioImgWorkspace")).toBeVisible();
+  await page.locator("#studioRotRightBtn").click();
+  await page.locator('.studio-crop-preset[data-crop-preset="1:1"]').click();
+  await page.locator("#studioWidthInput").fill("64");
+  await page.locator("#studioGrayToggle").check();
+  await page.locator("#studioImgFormat").selectOption("jpeg");
+  const dlImg = page.waitForEvent("download");
+  await page.locator("#studioImgApplyBtn").click();
+  const dImg = await dlImg;
+  expect(dImg.suggestedFilename()).toBe("banner.jpeg");
+  await expect(page.locator("#studioImgResultMeta")).toContainText("64×64 px");
+  expect(imageUploads).toBe(0);
+
+  await page.locator('.studio-subtab[data-studio-tab="pdf"]').click();
+  await page.locator("#studioPdfInput").setInputFiles({
+    name: "deck.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  const dlPdf = page.waitForEvent("download");
+  await page.locator("#studioPdfCompressBtn").click();
+  const dPdf = await dlPdf;
+  expect(dPdf.suggestedFilename()).toBe("deck_compressed.pdf");
+  await expect(page.locator("#studioPdfStatus")).toContainText("-55%");
+
+  await page.locator('.nav-tab[data-nav="single"]').click();
+  await page.locator("#moreTargetSelect").selectOption("ico");
+  await expect(page.locator("#queueMeta")).toContainText("No files queued");
+  await page.locator('.nav-tab[data-nav="matrix"]').click();
+  await page.locator("#matrixSearchInput").fill("rasterized");
+  await expect(page.locator("#matrixBody tr")).toHaveCount(1);
+  expect(cspViolations).toEqual([]);
+});
+
+test("mobile 390x844 layout avoids horizontal overflow and scrolls smoothly", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockBaseEndpoints(page);
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready");
+
+  const checkNoOverflow = async (tabName) => {
+    await page.locator(`.nav-tab[data-nav="${tabName}"]`).click();
+    const metrics = await page.evaluate(() => ({
+      scrollW: document.documentElement.scrollWidth,
+      clientW: document.documentElement.clientWidth,
+      bodyTouchAction: getComputedStyle(document.body).touchAction,
+    }));
+    expect(metrics.scrollW).toBeLessThanOrEqual(metrics.clientW + 1);
+    expect(metrics.bodyTouchAction).not.toBe("none");
+  };
+
+  await checkNoOverflow("single");
+  await checkNoOverflow("edit");
+  await checkNoOverflow("matrix");
+  await checkNoOverflow("limits");
 });
