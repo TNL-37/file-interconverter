@@ -109,6 +109,7 @@ class Config:
     max_spreadsheet_rows: int
     max_spreadsheet_cols: int
     max_spreadsheet_sheets: int
+    max_spreadsheet_cells: int
     max_image_frames: int
     queue_mode: str
     redis_url: str
@@ -179,6 +180,7 @@ class Config:
             "max_spreadsheet_rows": self.max_spreadsheet_rows,
             "max_spreadsheet_cols": self.max_spreadsheet_cols,
             "max_spreadsheet_sheets": self.max_spreadsheet_sheets,
+            "max_spreadsheet_cells": self.max_spreadsheet_cells,
             "max_image_frames": self.max_image_frames,
         }
 
@@ -208,6 +210,9 @@ class Config:
             max_spreadsheet_rows=_env_int("MAX_SPREADSHEET_ROWS", 50_000, min_value=1),
             max_spreadsheet_cols=_env_int("MAX_SPREADSHEET_COLS", 256, min_value=1),
             max_spreadsheet_sheets=_env_int("MAX_SPREADSHEET_SHEETS", 25, min_value=1),
+            max_spreadsheet_cells=_env_int(
+                "MAX_SPREADSHEET_CELLS", 250_000, min_value=100
+            ),
             max_image_frames=_env_int("MAX_IMAGE_FRAMES", 30, min_value=1),
             queue_mode=_env_str("QUEUE_MODE", "off").lower(),
             redis_url=_env_str("REDIS_URL", ""),

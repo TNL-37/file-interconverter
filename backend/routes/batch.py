@@ -13,9 +13,9 @@ from extensions import (
     record_input_size,
     set_log_ctx,
 )
-from services.archive import create_batch_archive
+from services.archive import create_batch_archive_stream
 from services.processing import (
-    build_download_response,
+    build_stream_download_response,
     parse_conversion_options,
     read_multi_uploads,
 )
@@ -68,7 +68,7 @@ def create_batch_blueprint(limiter: Limiter, active_settings: Config) -> Bluepri
                 f"Total upload exceeds the {runtime_settings.max_batch_total_mb} MB batch limit.",
             )
 
-        result = create_batch_archive(
+        result = create_batch_archive_stream(
             uploads,
             target=target,
             options=options,
@@ -84,6 +84,8 @@ def create_batch_blueprint(limiter: Limiter, active_settings: Config) -> Bluepri
         zip_name = apply_custom_output_name(
             f"converted_{target}s.zip", options.custom_output
         )
-        return build_download_response(result.zip_bytes, zip_name, "application/zip")
+        return build_stream_download_response(
+            result.zip_spool, zip_name, "application/zip"
+        )
 
     return bp

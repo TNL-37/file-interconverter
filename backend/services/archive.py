@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 import json
+import tempfile
 import time
 from typing import Any
 import zipfile
@@ -20,7 +21,7 @@ from converters import (
 )
 from errors import resolve_error
 from extensions import set_log_ctx
-from services.cleanup import managed_spooled_file
+from services.cleanup import DEFAULT_SPOOL_MAX_BYTES, safe_close
 from services.processing import (
     ConversionOptions,
     apply_pdf_postprocess,
@@ -39,6 +40,17 @@ class BatchArchiveResult:
     """Outcome summary returned after packaging a batch conversion ZIP."""
 
     zip_bytes: bytes
+    batch_source: str | None
+    succeeded: int
+    failed: int
+    warning_count: int
+
+
+@dataclass(frozen=True)
+class BatchArchiveStreamResult:
+    """Outcome summary owning an open SpooledTemporaryFile ZIP archive."""
+
+    zip_spool: tempfile.SpooledTemporaryFile[bytes]
     batch_source: str | None
     succeeded: int
     failed: int
@@ -92,15 +104,16 @@ def build_batch_manifest(
     }
 
 
-def create_batch_archive(
+def create_batch_archive_stream(
     uploads: list[tuple[FileStorage, bytes]],
     *,
     target: str,
     options: ConversionOptions,
     active_settings: Config,
     convert_fn: Callable[..., tuple[bytes, str, str]],
-) -> BatchArchiveResult:
-    """Convert batch uploads into a spooled ZIP with unique names and manifest.json."""
+    spool_max_bytes: int = DEFAULT_SPOOL_MAX_BYTES,
+) -> BatchArchiveStreamResult:
+    """Convert batch uploads into an open SpooledTemporaryFile ZIP (caller closes)."""
     deadline = time.monotonic() + active_settings.batch_budget_sec
     manifest_items: list[dict[str, Any]] = []
     seen_sources: set[str] = set()
@@ -109,7 +122,10 @@ def create_batch_archive(
     warning_count = 0
     used_names: set[str] = {name.casefold() for name in RESERVED_ZIP_NAMES}
 
-    with managed_spooled_file() as zip_spool:
+    zip_spool: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(
+        max_size=spool_max_bytes
+    )
+    try:
         with (
             conversion_deadline(deadline),
             zipfile.ZipFile(zip_spool, "w", zipfile.ZIP_DEFLATED) as zf,
@@ -246,17 +262,48 @@ def create_batch_archive(
             zf.writestr("manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
 
         zip_spool.seek(0)
-        zip_bytes = zip_spool.read()
+    except Exception:
+        safe_close(zip_spool)
+        raise
 
     batch_source = (
         next(iter(seen_sources))
         if len(seen_sources) == 1
         else ("mixed" if seen_sources else None)
     )
-    return BatchArchiveResult(
-        zip_bytes=zip_bytes,
+    return BatchArchiveStreamResult(
+        zip_spool=zip_spool,
         batch_source=batch_source,
         succeeded=succeeded,
         failed=failed,
         warning_count=warning_count,
+    )
+
+
+def create_batch_archive(
+    uploads: list[tuple[FileStorage, bytes]],
+    *,
+    target: str,
+    options: ConversionOptions,
+    active_settings: Config,
+    convert_fn: Callable[..., tuple[bytes, str, str]],
+) -> BatchArchiveResult:
+    """Convert batch uploads into in-memory ZIP bytes (compatibility wrapper)."""
+    streamed = create_batch_archive_stream(
+        uploads,
+        target=target,
+        options=options,
+        active_settings=active_settings,
+        convert_fn=convert_fn,
+    )
+    try:
+        zip_bytes = streamed.zip_spool.read()
+    finally:
+        safe_close(streamed.zip_spool)
+    return BatchArchiveResult(
+        zip_bytes=zip_bytes,
+        batch_source=streamed.batch_source,
+        succeeded=streamed.succeeded,
+        failed=streamed.failed,
+        warning_count=streamed.warning_count,
     )

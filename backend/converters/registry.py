@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+import json
+import threading
 from io import BytesIO
 from typing import Any
 
@@ -727,6 +729,43 @@ def _merge_files_impl(
     raise ValidationError(f"Unsupported merge target format: {target}")
 
 
+_FORMATS_CACHE_LOCK = threading.Lock()
+_FORMATS_CACHE_KEY: tuple[Any, ...] | None = None
+_FORMATS_CACHE_BYTES: bytes | None = None
+_FORMATS_CACHE_STATS: dict[str, int] = {"hits": 0, "misses": 0}
+
+
+def reset_formats_cache() -> None:
+    """Clear the cached /formats JSON payload (used by tests and dynamic config changes)."""
+    global _FORMATS_CACHE_KEY, _FORMATS_CACHE_BYTES
+    with _FORMATS_CACHE_LOCK:
+        _FORMATS_CACHE_KEY = None
+        _FORMATS_CACHE_BYTES = None
+        _FORMATS_CACHE_STATS["hits"] = 0
+        _FORMATS_CACHE_STATS["misses"] = 0
+
+
+def get_formats_cache_stats() -> dict[str, int]:
+    """Return copy of /formats cache hit/miss counters."""
+    with _FORMATS_CACHE_LOCK:
+        return dict(_FORMATS_CACHE_STATS)
+
+
+def _formats_cache_key() -> tuple[Any, ...]:
+    from converters.ocr import get_installed_ocr_languages
+
+    return (
+        tuple(settings.supported_formats),
+        settings.queue_mode,
+        tuple(sorted(settings.feature_flags().items())),
+        tuple(sorted(settings.public_limits().items())),
+        get_installed_ocr_languages(),
+        tuple(get_available_image_formats()),
+        len(DISPATCH_TABLE),
+        id(DISPATCH_TABLE),
+    )
+
+
 def get_formats_payload() -> dict[str, Any]:
     """Build the public /formats payload describing routes, metadata, and limits."""
     from converters.ocr import get_installed_ocr_languages
@@ -773,3 +812,21 @@ def get_formats_payload() -> dict[str, Any]:
             "queue_mode": settings.queue_mode,
         },
     }
+
+
+def get_formats_payload_json() -> bytes:
+    """Return cached UTF-8 JSON bytes for /formats, auto-invalidating on config changes."""
+    global _FORMATS_CACHE_KEY, _FORMATS_CACHE_BYTES
+    key = _formats_cache_key()
+    with _FORMATS_CACHE_LOCK:
+        if _FORMATS_CACHE_BYTES is not None and _FORMATS_CACHE_KEY == key:
+            _FORMATS_CACHE_STATS["hits"] += 1
+            return _FORMATS_CACHE_BYTES
+    encoded = json.dumps(
+        get_formats_payload(), separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
+    with _FORMATS_CACHE_LOCK:
+        _FORMATS_CACHE_KEY = key
+        _FORMATS_CACHE_BYTES = encoded
+        _FORMATS_CACHE_STATS["misses"] += 1
+    return encoded

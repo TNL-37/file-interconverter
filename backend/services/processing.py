@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from io import BytesIO
 import json
-from typing import Any
+import os
+from typing import Any, IO
 
 from flask import Response, send_file
 from werkzeug.datastructures import FileStorage, ImmutableMultiDict
@@ -220,5 +221,50 @@ def build_download_response(
     resp.headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    attach_warning_headers(resp, warnings)
+    return resp
+
+
+def _stream_byte_length(stream: IO[bytes]) -> int | None:
+    try:
+        pos = stream.tell()
+        stream.seek(0, os.SEEK_END)
+        length = stream.tell()
+        stream.seek(pos)
+        return length if length >= 0 else None
+    except Exception:
+        return None
+
+
+def build_stream_download_response(
+    stream: IO[bytes],
+    filename: str,
+    mimetype: str,
+    *,
+    warnings: list[dict[str, Any]] | None = None,
+) -> Response:
+    """Stream a seekable file/SpooledTemporaryFile response and close it on exit."""
+    safe_name = sanitize_download_filename(filename)
+    try:
+        stream.seek(0)
+        content_length = _stream_byte_length(stream)
+        resp = send_file(
+            stream,
+            mimetype=mimetype,
+            as_attachment=True,
+            download_name=safe_name,
+        )
+    except Exception:
+        try:
+            stream.close()
+        except Exception:
+            pass
+        raise
+    resp.call_on_close(stream.close)
+    resp.headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    if content_length is not None:
+        resp.headers["Content-Length"] = str(content_length)
     attach_warning_headers(resp, warnings)
     return resp

@@ -2,8 +2,10 @@
 
 from services.archive import (
     BatchArchiveResult,
+    BatchArchiveStreamResult,
     build_batch_manifest,
     create_batch_archive,
+    create_batch_archive_stream,
     make_manifest_item,
 )
 from services.cleanup import managed_spooled_file, managed_tempdir, safe_close
@@ -17,6 +19,7 @@ from services.processing import (
     ConversionOptions,
     apply_pdf_postprocess,
     build_download_response,
+    build_stream_download_response,
     parse_and_validate_upload,
     parse_bool_flag,
     parse_conversion_options,
@@ -26,12 +29,15 @@ from services.processing import (
 
 __all__ = [
     "BatchArchiveResult",
+    "BatchArchiveStreamResult",
     "ConversionOptions",
     "apply_pdf_postprocess",
     "build_batch_manifest",
     "build_download_response",
+    "build_stream_download_response",
     "check_readiness",
     "create_batch_archive",
+    "create_batch_archive_stream",
     "execute_merge_conversion",
     "execute_single_conversion",
     "make_manifest_item",

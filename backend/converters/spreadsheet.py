@@ -171,6 +171,30 @@ def _select_sheet_names(
     )
 
 
+_XML_FORMULA_RE = re.compile(rb"<(?:[A-Za-z0-9_]+:)?f(?:\s|>)")
+
+
+def _xlsx_has_formulas(file_bytes: bytes) -> bool:
+    """Fast streamed ZIP XML scan checking whether any worksheet defines a formula."""
+    try:
+        with zipfile.ZipFile(BytesIO(file_bytes)) as zf:
+            for name in zf.namelist():
+                if name.startswith("xl/worksheets/") and name.endswith(".xml"):
+                    with zf.open(name) as entry:
+                        carry = b""
+                        while True:
+                            chunk = entry.read(65536)
+                            if not chunk:
+                                break
+                            window = carry + chunk
+                            if _XML_FORMULA_RE.search(window):
+                                return True
+                            carry = window[-64:]
+    except Exception:
+        return True
+    return False
+
+
 def _read_xlsx_sheets(
     file_bytes: bytes,
     *,
@@ -192,13 +216,14 @@ def _read_xlsx_sheets(
                 code="VALIDATION_ERROR",
             )
         selected = _select_sheet_names(sheet_names, sheet_selector)
-        if data_only:
+        if data_only and _xlsx_has_formulas(file_bytes):
             wb_formulas = openpyxl.load_workbook(
                 BytesIO(file_bytes), read_only=True, data_only=False
             )
 
         out: dict[str, list[list[Any]]] = {}
         total_rows = 0
+        total_cells = 0
         for name in selected:
             check_deadline("Spreadsheet parsing timed out.")
             ws = wb_values[name]
@@ -218,8 +243,14 @@ def _read_xlsx_sheets(
                         f"Spreadsheet exceeds the {settings.max_spreadsheet_cols}-column limit.",
                         code="VALIDATION_ERROR",
                     )
+                total_cells += len(row)
+                if total_cells > settings.max_spreadsheet_cells:
+                    raise ValidationError(
+                        f"Spreadsheet exceeds the {settings.max_spreadsheet_cells}-cell limit.",
+                        code="VALIDATION_ERROR",
+                    )
                 f_row = next(iter_f, ()) if iter_f is not None else ()
-                if data_only and f_row:
+                if data_only and not missing_formula_cache and f_row:
                     for v_cell, f_cell in zip(row, f_row):
                         if (
                             v_cell is None
