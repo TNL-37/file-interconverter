@@ -6,10 +6,10 @@ Pillow Codec Support (verified): `png`, `jpeg`, `webp` (static), `avif`, `bmp`, 
 
 ## Verified Metrics (Latest)
 - `ruff check backend`: passed
-- `ruff format --check backend`: 46 files already formatted
-- `pytest -m unit --cov=.`: 228 passed, 14 deselected, 94.39% total coverage (1 third-party warning: `fitz` deprecation inside `pdf2docx`)
+- `ruff format --check backend`: passed
+- `pytest -m unit --cov=.`: 233 passed, 94.84% total coverage (1 third-party warning: `fitz` deprecation inside `pdf2docx`)
 - `frontend npm run check`: passed (`node --check`, `eslint .`, `prettier --check`)
-- `frontend npm run test:e2e`: 12 passed
+- `frontend npm run test:e2e`: 12 passed (11.0s)
 - PDF render -> ZIP benchmark (15 synthetic pages, scale=2.0, 298,072 bytes PDF, 5,098,177 bytes ZIP):
   - Eager: 484.2 ms, `peak_wset` 230.70 MB, `py_peak` 7.10 MB
   - Lazy + spooled ZIP: 488.9 ms, `peak_wset` 134.59 MB (-41.7% OS peak RSS), `py_peak` 12.65 MB
@@ -17,7 +17,7 @@ Pillow Codec Support (verified): `png`, `jpeg`, `webp` (static), `avif`, `bmp`, 
 ## Weighted Phase Checklist (Total: 100%)
 - [x] Phase 1 — Repository inspection and backup (Weight: 5% | Progress: 5%)
 - [x] Phase 2 — Critical bug fixes (Weight: 15% | Progress: 15%)
-- [ ] Phase 3 — Backend architecture (Weight: 10% | Progress: 0%)
+- [x] Phase 3 — Backend architecture (Weight: 10% | Progress: 10%)
 - [ ] Phase 4 — New conversion features (Weight: 20% | Progress: 0%)
 - [ ] Phase 5 — Browser-side conversion (Weight: 10% | Progress: 0%)
 - [ ] Phase 6 — Asynchronous processing (Weight: 10% | Progress: 0%)
@@ -27,12 +27,13 @@ Pillow Codec Support (verified): `png`, `jpeg`, `webp` (static), `avif`, `bmp`, 
 - [ ] Phase 10 — Documentation and final verification (Weight: 5% | Progress: 0%)
 
 ## Overall Verified Completion
-- **Total: 20%** (2/10 phases complete)
+- **Total: 30%** (3/10 phases complete)
 
 ## Phase 2 Verified Changes
-1. **Unique collision-free filenames (`backend/utilities/filenames.py`)**: `unique_filename()` uses `str.casefold()`, NFC Unicode preservation, multi-dot handling, Windows reserved stem guard, reserved `manifest.json`, max stem length, and repeated numeric suffix retries; wired into `/convert-batch` and `pack_images_iter()`.
-2. **Lazy PDF rendering & pixel budgets (`backend/converters/pdf.py`, `image.py`, `office.py`, `text.py`, `registry.py`)**: `iter_pdf_pages()` renders sequentially, closes page/bitmap/PIL handles in `finally`, enforces `MAX_RENDERED_PIXELS` and `max_image_pixels`, checks deadlines per page, and streams into `pack_images_iter()` (`SpooledTemporaryFile`), `images_to_docx_iter()`, and `images_to_pptx_iter()`.
-3. **Guaranteed `Pdf2DocxConverter.close()` cleanup**: protected with `try/finally` across success, exceptions, missing/empty output, and deadline timeouts (timeouts propagate instead of falling back).
-4. **Fallback transparency & explicit modes**: added `auto`, `editable`, and `layout` modes plus structured warnings via `X-Conversion-Warnings`, `X-Conversion-Fallback`, `X-Conversion-Editable`, batch `manifest.json` `warnings` / `warning_count`, and frontend `#runtimeWarnings` + manifest warning pills/notes (never labeling image-only output as editable text).
-5. **Conversion fidelity**: preserved ICC profiles and DPI across image resize/EXIF/flatten/save, ensured CMYK safety in Office embedding, and switched OCR fallback to respect configured render scale and close images immediately.
-6. **Note**: `fitz` `FutureWarning` originates inside third-party `pdf2docx 0.5.8` and was not suppressed.
+- Committed in `9af6ffa`: unique collision-free filenames, lazy PDF rendering + pixel budgets (`-41.7%` OS peak RSS), guaranteed `Pdf2DocxConverter.close()`, `auto`/`editable`/`layout` modes + structured warnings & frontend display, ICC/DPI fidelity.
+
+## Phase 3 Verified Changes
+1. **Application factory & composition root (`backend/app.py`)**: reduced from ~860 lines to <280 lines; added `create_app()` with dynamic `RuntimeHooks` bridge (`backend/extensions.py`) preserving API and test compatibility (including `handle_unexpected_exception`).
+2. **Flask Blueprints (`backend/routes/`)**: split into `health.py`, `formats.py`, `convert.py`, `batch.py`, and `merge.py` registered via `register_blueprints()`.
+3. **Reusable Service Layer (`backend/services/`)**: extracted `cleanup.py` (managed tempdir/spool/close), `processing.py` (`ConversionOptions`, upload validation, post-processing, download/warning headers), `archive.py` (manifest + spooled batch ZIP), and `conversion.py` (single, merge, readiness, centralized error mapping).
+4. **Architecture regression tests (`backend/tests/test_architecture_phase3.py`)**: verified URL map, Blueprint registration, isolated `create_app()`, acyclic subprocess imports for every module, cleanup guarantees, and option/manifest helpers.
