@@ -110,6 +110,13 @@ class Config:
     max_spreadsheet_cols: int
     max_spreadsheet_sheets: int
     max_image_frames: int
+    queue_mode: str
+    redis_url: str
+    queue_name: str
+    queue_max_workers: int
+    queue_job_ttl_sec: int
+    queue_max_retries: int
+    queue_max_jobs: int
     max_zip_entries: int
     max_zip_uncompressed_mb: int
     max_zip_compression_ratio: int
@@ -181,6 +188,7 @@ class Config:
             "ocr": self.feature_ocr,
             "libreoffice": self.feature_libreoffice,
             "pdf2docx": self.feature_pdf2docx,
+            "async_queue": self.queue_mode in ("local", "redis"),
         }
 
     @classmethod
@@ -201,6 +209,13 @@ class Config:
             max_spreadsheet_cols=_env_int("MAX_SPREADSHEET_COLS", 256, min_value=1),
             max_spreadsheet_sheets=_env_int("MAX_SPREADSHEET_SHEETS", 25, min_value=1),
             max_image_frames=_env_int("MAX_IMAGE_FRAMES", 30, min_value=1),
+            queue_mode=_env_str("QUEUE_MODE", "off").lower(),
+            redis_url=_env_str("REDIS_URL", ""),
+            queue_name=_env_str("QUEUE_NAME", "fi-conversions"),
+            queue_max_workers=_env_int("QUEUE_MAX_WORKERS", 2, min_value=1),
+            queue_job_ttl_sec=_env_int("QUEUE_JOB_TTL_SEC", 900, min_value=30),
+            queue_max_retries=_env_int("QUEUE_MAX_RETRIES", 2, min_value=0),
+            queue_max_jobs=_env_int("QUEUE_MAX_JOBS", 100, min_value=1),
             max_zip_entries=_env_int("MAX_ZIP_ENTRIES", 2000, min_value=10),
             max_zip_uncompressed_mb=_env_int(
                 "MAX_ZIP_UNCOMPRESSED_MB", 200, min_value=1

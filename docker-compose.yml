@@ -11,12 +11,32 @@ services:
       PORT: "10000"
       TRUSTED_PROXY_COUNT: "0"
       RATELIMIT_STORAGE_URI: "${RATELIMIT_STORAGE_URI:-memory://}"
+      QUEUE_MODE: "${QUEUE_MODE:-off}"
+      REDIS_URL: "${REDIS_URL:-}"
+      QUEUE_NAME: "${QUEUE_NAME:-fi-conversions}"
       ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5500"
     restart: unless-stopped
 
-  # Optional shared rate-limit store:
+  # Optional shared rate-limit / async queue store:
   #   RATELIMIT_STORAGE_URI=redis://redis:6379/0 docker compose --profile redis up --build
   redis:
     image: redis:7-alpine
-    profiles: ["redis"]
+    profiles: ["redis", "queue"]
+    restart: unless-stopped
+
+  # Optional RQ conversion worker (enable with --profile queue):
+  #   QUEUE_MODE=redis REDIS_URL=redis://redis:6379/0 docker compose --profile queue up --build
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    profiles: ["queue"]
+    depends_on:
+      - redis
+    command: ["sh", "-c", "pip install --no-cache-dir 'rq>=2.0' && python -m jobs.worker"]
+    environment:
+      QUEUE_MODE: "redis"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      QUEUE_NAME: "${QUEUE_NAME:-fi-conversions}"
+      MAX_CONCURRENT_LIBREOFFICE: "1"
     restart: unless-stopped

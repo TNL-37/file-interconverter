@@ -770,5 +770,6 @@ def get_formats_payload() -> dict[str, Any]:
             "modern_images": list(get_available_image_formats()),
             "searchable_pdf_ocr": True,
             "ocr_preprocess": True,
+            "queue_mode": settings.queue_mode,
         },
     }

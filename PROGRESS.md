@@ -7,7 +7,7 @@ Pillow Codec Support (verified): `png`, `jpeg`, `webp` (static), `avif`, `bmp`, 
 ## Verified Metrics (Latest)
 - `ruff check backend`: passed
 - `ruff format --check backend`: passed
-- `pytest -m unit --cov=.`: 240 passed, 90.30% total coverage (1 third-party warning: `fitz` deprecation inside `pdf2docx`)
+- `pytest -m unit --cov=.`: 244 passed, 89.25% total coverage (1 third-party warning: `fitz` deprecation inside `pdf2docx`)
 - `frontend npm run check`: passed (`node --check`, `eslint .`, `prettier --check`)
 - `frontend npm run test:e2e`: 12 passed (11.0s)
 - PDF render -> ZIP benchmark (15 synthetic pages, scale=2.0, 298,072 bytes PDF, 5,098,177 bytes ZIP):
@@ -20,23 +20,18 @@ Pillow Codec Support (verified): `png`, `jpeg`, `webp` (static), `avif`, `bmp`, 
 - [x] Phase 3 — Backend architecture (Weight: 10% | Progress: 10%)
 - [x] Phase 4 — New conversion features (Weight: 20% | Progress: 20%)
 - [ ] Phase 5 — Browser-side conversion (Weight: 10% | Progress: 0%)
-- [ ] Phase 6 — Asynchronous processing (Weight: 10% | Progress: 0%)
+- [x] Phase 6 — Asynchronous processing (Weight: 10% | Progress: 10%)
 - [ ] Phase 7 — Resource optimisation (Weight: 5% | Progress: 0%)
 - [ ] Phase 8 — UI/UX improvements (Weight: 10% | Progress: 0%)
 - [ ] Phase 9 — Testing and benchmarking (Weight: 10% | Progress: 0%)
 - [ ] Phase 10 — Documentation and final verification (Weight: 5% | Progress: 0%)
 
 ## Overall Verified Completion
-- **Total: 50%** (4/10 phases complete)
+- **Total: 60%** (5/10 phases complete)
 
-## Phase 2 & 3 Verified Changes
-- Phase 2 (`9af6ffa`): unique collision-free filenames, lazy PDF rendering + pixel budgets (`-41.7%` OS peak RSS), guaranteed `Pdf2DocxConverter.close()`, `auto`/`editable`/`layout` modes + structured warnings & frontend display, ICC/DPI fidelity.
-- Phase 3 (`8172cd4`): slim `app.py` factory (`create_app()`), Flask Blueprints (`routes/`), modular `services/`, and `extensions.py` (`RuntimeHooks`).
-
-## Phase 4 Verified Changes
-1. **PDF tools (`backend/converters/pdf.py`, `backend/routes/pdf_tools.py`)**: `/pdf/compress` (`low`/`balanced`/`high`, quality override, size headers, no-reduction warning, searchable text preserved), `/pdf/split` (`each`/`range`/`every_n`, ZIP + `manifest.json`), `/pdf/info` (dimensions, rotation, PNG thumbnails), `/pdf/organize` (reorder, independent rotate on duplicates, remove/duplicate without mutating original).
-2. **Spreadsheet conversions (`backend/converters/spreadsheet.py`, `/spreadsheet/sheets`)**: XLSX<->CSV (multi-sheet ZIP, sheet selector, delimiter sniff/override, formula neutralization, uncached formula warning, `formula_mode`), XLSX<->JSON, CSV->XLSX (leading zeros, ISO dates, numeric types), XLSX/CSV->PDF with row/col truncation warnings and resource caps.
-3. **Modern image codecs (`backend/converters/image.py`)**: WebP, AVIF, BMP, TIFF (multi-page TIFF + frame cap + LZW), and dynamically detected HEIC/HEIF (`requirements-optional.txt`), alpha/ICC/DPI/EXIF preservation, mode-I normalization without `ImageMath`.
-4. **Markdown & safe offline HTML (`backend/converters/markup.py`)**: TXT->MD, MD->HTML (CSP, `html=False`), MD->PDF, MD->DOCX, DOCX->MD, HTML->PDF (strict offline allowlist parser stripping script/style/iframe/svg/embed).
-5. **OCR improvements (`backend/converters/ocr.py`, `backend/Dockerfile`)**: searchable PDF (`pdf->pdf` and `image->pdf` in `ocr` mode), Pillow preprocessing, Tesseract OSD auto-orientation, cached installed language-pack warnings, Dockerfile updated with `tesseract-ocr-hin` and `tesseract-ocr-osd`.
-6. **Dispatch registry (`backend/converters/registry.py`)**: expanded dynamically from 36 core pairs to 162 verified pathways (with `heic`/`heif` gated by runtime availability).
+## Completed Phases
+- Phase 1 (`0dfde01`): Inspection, backup branch, `PROGRESS.md` baseline.
+- Phase 2 (`9af6ffa`): Unique collision-free filenames, lazy PDF rendering + pixel budgets (`-41.7%` OS peak RSS), guaranteed `Pdf2DocxConverter.close()`, `auto`/`editable`/`layout` modes + structured warnings & frontend display, ICC/DPI fidelity.
+- Phase 3 (`8172cd4`): Slim `app.py` factory (`create_app()`), Flask Blueprints (`routes/`), modular `services/`, and `extensions.py` (`RuntimeHooks`).
+- Phase 4 (`82e2396`): PDF tools (`/pdf/compress`, `/pdf/split`, `/pdf/info`, `/pdf/organize`), spreadsheets (XLSX/CSV/JSON/PDF + `/spreadsheet/sheets`), modern images (WebP/AVIF/BMP/TIFF/HEIC/HEIF), Markdown/offline HTML, OCR enhancements (searchable PDF, OSD, preprocess, lang warnings); 162 verified pathways.
+- Phase 6: Optional async job queue (`backend/jobs/`, `backend/routes/jobs.py`) supporting `QUEUE_MODE=off|local|redis` (RQ chosen over Celery for simplicity), duplicate-job prevention, constant-time `X-Job-Token` ownership checks, genuine stage reporting, cancellation, bounded concurrency, transient `ServiceBusyError` retries, failure sanitization, TTL artifact cleanup, `docker-compose.yml` `--profile queue`.

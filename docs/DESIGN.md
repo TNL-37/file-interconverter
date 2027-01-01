@@ -131,4 +131,7 @@ All HTTP errors return `{"error": {"code": "...", "message": "..."}}` with safe,
 | `SERVICE_BUSY` | `503` | LibreOffice concurrency semaphore saturated (`Retry-After` header set) |
 | `TIMEOUT` | `504` | Single conversion, batch, or merge exceeded its time budget |
 | `CONVERSION_FAILED` | `500` | Unexpected failure during conversion |
+| `FORBIDDEN` | `403` | Invalid or missing job ownership token. |
+| `JOB_EXPIRED` | `410` | Completed job artifact expired and was removed. |
+| `QUEUE_DISABLED` | `503` | Async endpoints called while `QUEUE_MODE=off`. |
 | `INTERNAL_ERROR` | `500` | Unhandled server error or unrecognized internal error code |

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import logging
 from typing import Any
 
-from flask import current_app, g
+from flask import current_app, g, has_app_context
 
 from config import Config, settings as default_settings
 from converters import convert_file as default_convert_file
@@ -51,6 +51,8 @@ OPTIONAL_LOG_CTX_KEYS: tuple[str, ...] = (
 
 def set_log_ctx(**kwargs: Any) -> None:
     """Store privacy-safe request metadata on flask.g for structured logging."""
+    if not has_app_context():
+        return
     ctx = getattr(g, "log_ctx", None)
     if ctx is None:
         ctx = {}

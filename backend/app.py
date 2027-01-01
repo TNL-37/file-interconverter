@@ -33,6 +33,7 @@ from rate_limit import (
     get_client_ip_from_request,
     warn_if_memory_storage,
 )
+from jobs import JobQueueService
 from routes import register_blueprints
 from services.processing import build_download_response as build_response
 from utilities.filenames import apply_custom_output_name, sanitize_download_filename
@@ -184,7 +185,12 @@ def create_app(
         flask_app,
         origins=list(active_settings.allowed_origins),
         methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", REQUEST_ID_HEADER],
+        allow_headers=[
+            "Content-Type",
+            REQUEST_ID_HEADER,
+            "X-Job-Token",
+            "Idempotency-Key",
+        ],
         expose_headers=[
             "Content-Disposition",
             REQUEST_ID_HEADER,
@@ -198,6 +204,7 @@ def create_app(
             "X-Original-Size",
             "X-Compressed-Size",
             "X-Size-Reduction-Pct",
+            "X-Job-Token",
         ],
     )
 
@@ -215,10 +222,15 @@ def create_app(
         storage_uri=active_settings.ratelimit_storage_uri,
         headers_enabled=False,
     )
-    flask_app.extensions["fi_runtime"] = (
+    resolved_hooks = (
         runtime_hooks
         if runtime_hooks is not None
         else RuntimeHooks(get_settings=lambda: active_settings)
+    )
+    flask_app.extensions["fi_runtime"] = resolved_hooks
+    flask_app.extensions["fi_job_service"] = JobQueueService(
+        active_settings,
+        convert_fn=resolved_hooks.get_convert_file(),
     )
     unexpected_handler = _register_middleware_and_handlers(flask_app, app_limiter)
     flask_app.extensions["fi_unexpected_handler"] = unexpected_handler

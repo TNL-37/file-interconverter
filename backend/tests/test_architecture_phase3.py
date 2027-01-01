@@ -37,6 +37,7 @@ def test_app_py_stays_slim_and_registers_expected_blueprints():
         "batch",
         "merge",
         "pdf_tools",
+        "jobs",
     }
     rules = {
         (
@@ -60,6 +61,12 @@ def test_app_py_stays_slim_and_registers_expected_blueprints():
         ("/pdf/info", ("POST",)),
         ("/pdf/organize", ("POST",)),
         ("/spreadsheet/sheets", ("POST",)),
+        ("/jobs/metrics", ("GET",)),
+        ("/jobs/convert", ("POST",)),
+        ("/jobs/batch", ("POST",)),
+        ("/jobs/<job_id>", ("GET",)),
+        ("/jobs/<job_id>/cancel", ("POST",)),
+        ("/jobs/<job_id>/download", ("GET",)),
     }
 
 
@@ -91,7 +98,12 @@ def test_modules_import_without_circular_errors():
         "converters.spreadsheet",
         "converters.markup",
         "routes.merge",
+        "jobs.models",
+        "jobs.store",
+        "jobs.worker",
+        "jobs.service",
         "routes.pdf_tools",
+        "routes.jobs",
         "app",
     ]
     for mod in modules:
