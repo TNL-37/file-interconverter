@@ -38,6 +38,7 @@ def test_app_py_stays_slim_and_registers_expected_blueprints():
         "merge",
         "pdf_tools",
         "jobs",
+        "image_tools",
     }
     rules = {
         (
@@ -67,6 +68,7 @@ def test_app_py_stays_slim_and_registers_expected_blueprints():
         ("/jobs/<job_id>", ("GET",)),
         ("/jobs/<job_id>/cancel", ("POST",)),
         ("/jobs/<job_id>/download", ("GET",)),
+        ("/image/edit", ("POST",)),
     }
 
 
@@ -104,6 +106,7 @@ def test_modules_import_without_circular_errors():
         "jobs.service",
         "routes.pdf_tools",
         "routes.jobs",
+        "routes.image_tools",
         "app",
     ]
     for mod in modules:

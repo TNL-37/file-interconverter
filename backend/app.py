@@ -205,6 +205,7 @@ def create_app(
             "X-Compressed-Size",
             "X-Size-Reduction-Pct",
             "X-Job-Token",
+            "X-Output-Dimensions",
         ],
     )
 

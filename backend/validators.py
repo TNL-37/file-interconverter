@@ -389,7 +389,7 @@ def validate_file_content(
                 "Corrupted or unreadable PDF file.", code="CONTENT_MISMATCH"
             ) from exc
 
-    elif ext in ("png", "jpeg", "webp", "avif", "bmp", "tiff", "heic", "heif"):
+    elif ext in ("png", "jpeg", "webp", "avif", "bmp", "tiff", "heic", "heif", "ico"):
         if ext == "png" and not file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValidationError(
                 "File content is not a valid PNG image.", code="CONTENT_MISMATCH"
@@ -434,6 +434,10 @@ def validate_file_content(
             raise ValidationError(
                 f"File content is not a valid {ext.upper()} image.",
                 code="CONTENT_MISMATCH",
+            )
+        if ext == "ico" and file_bytes[:4] != b"\x00\x00\x01\x00":
+            raise ValidationError(
+                "File content is not a valid ICO icon.", code="CONTENT_MISMATCH"
             )
         if ext == "bmp" and not file_bytes.startswith(b"BM"):
             raise ValidationError(

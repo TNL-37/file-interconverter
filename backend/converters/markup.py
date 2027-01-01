@@ -663,3 +663,279 @@ def docx_to_markdown(file_bytes: bytes) -> bytes:
                     md_lines.append("| " + " | ".join(r) + " |")
                 blocks.append("\n".join(md_lines))
     return ("\n\n".join(blocks).rstrip() + "\n").encode("utf-8")
+
+
+def _wrap_safe_html_doc(body_html: str, title: str = "Document") -> bytes:
+    safe_title = _escape_xml((title or "Document")[:100])
+    doc = (
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta http-equiv="Content-Security-Policy" '
+        "content=\"default-src 'none'; style-src 'unsafe-inline';\">\n"
+        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"  <title>{safe_title}</title>\n"
+        "  <style>\n"
+        "    body{font-family:system-ui,-apple-system,sans-serif;max-width:820px;"
+        "margin:2rem auto;padding:0 1.2rem;line-height:1.6;color:#111827;}\n"
+        "    pre,code{font-family:ui-monospace,Consolas,monospace;background:#f3f4f6;"
+        "border-radius:4px;}\n"
+        "    code{padding:0.15em 0.35em;}pre{padding:0.9rem;overflow-x:auto;}\n"
+        "    blockquote{border-left:4px solid #cbd5e1;margin:1rem 0;padding:0.2rem 1rem;"
+        "color:#475569;}\n"
+        "    table{border-collapse:collapse;width:100%;margin:1rem 0;}\n"
+        "    th,td{border:1px solid #cbd5e1;padding:0.45rem 0.65rem;text-align:left;}\n"
+        "    th{background:#f1f5f9;}\n"
+        "  </style>\n"
+        "</head>\n"
+        f"<body>\n{body_html}\n</body>\n"
+        "</html>\n"
+    )
+    return doc.encode("utf-8")
+
+
+def txt_to_html(file_bytes: bytes, title: str = "Document") -> bytes:
+    """Convert UTF-8 plain text to an escaped, offline-safe HTML5 document."""
+    raw = file_bytes.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+    paragraphs = [p.strip() for p in raw.split("\n\n") if p.strip()]
+    body = "\n".join(
+        f"<p>{_escape_xml(p).replace(chr(10), '<br/>')}</p>" for p in paragraphs
+    )
+    return _wrap_safe_html_doc(body, title=title)
+
+
+class _SafeHTMLToMarkdownParser(HTMLParser):
+    """Offline allowlist HTML -> Markdown converter stripping scripts/styles/frames."""
+
+    _SKIP_TAGS = frozenset(
+        {"script", "style", "head", "iframe", "object", "embed", "svg", "noscript"}
+    )
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[str] = []
+        self._skip_depth = 0
+        self._buf: list[str] = []
+        self._block_tag: str | None = None
+        self._list_stack: list[str] = []
+        self._in_cell = False
+        self._table_rows: list[list[str]] = []
+        self._cur_row: list[str] | None = None
+        self._cell_buf: list[str] = []
+
+    def _flush(self) -> None:
+        raw = "".join(self._buf)
+        self._buf = []
+        if self._block_tag == "pre":
+            cleaned = raw.rstrip("\n")
+            if cleaned:
+                self.blocks.append(f"```\n{cleaned}\n```")
+            return
+        text = " ".join(raw.split()).strip()
+        if not text:
+            return
+        tag = self._block_tag or "p"
+        if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self.blocks.append(f"{'#' * int(tag[1])} {text}")
+        elif tag == "blockquote":
+            self.blocks.append(f"> {text}")
+        elif tag == "li":
+            prefix = (
+                "1. " if (self._list_stack and self._list_stack[-1] == "ol") else "- "
+            )
+            self.blocks.append(f"{prefix}{text}")
+        else:
+            self.blocks.append(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        del attrs
+        t = tag.lower()
+        if t in self._SKIP_TAGS:
+            self._skip_depth += 1
+            return
+        if self._skip_depth > 0:
+            return
+        if t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "pre", "li"):
+            self._flush()
+            self._block_tag = t
+        elif t in ("ul", "ol"):
+            self._flush()
+            self._list_stack.append(t)
+        elif t == "hr":
+            self._flush()
+            self.blocks.append("---")
+        elif t == "br":
+            if self._in_cell:
+                self._cell_buf.append(" ")
+            else:
+                self._buf.append("\n" if self._block_tag == "pre" else " ")
+        elif t in ("strong", "b") and not self._in_cell and self._block_tag != "pre":
+            self._buf.append("**")
+        elif t in ("em", "i") and not self._in_cell and self._block_tag != "pre":
+            self._buf.append("*")
+        elif t == "code" and not self._in_cell and self._block_tag != "pre":
+            self._buf.append("`")
+        elif t == "table":
+            self._flush()
+            self._table_rows = []
+        elif t == "tr":
+            self._cur_row = []
+        elif t in ("th", "td"):
+            self._in_cell = True
+            self._cell_buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in self._SKIP_TAGS:
+            self._skip_depth = max(0, self._skip_depth - 1)
+            return
+        if self._skip_depth > 0:
+            return
+        if t in ("strong", "b") and not self._in_cell and self._block_tag != "pre":
+            self._buf.append("**")
+        elif t in ("em", "i") and not self._in_cell and self._block_tag != "pre":
+            self._buf.append("*")
+        elif t == "code" and not self._in_cell and self._block_tag != "pre":
+            self._buf.append("`")
+        elif t in ("th", "td") and self._in_cell:
+            self._in_cell = False
+            if self._cur_row is not None:
+                cell = " ".join("".join(self._cell_buf).split()).replace("|", "\\|")
+                self._cur_row.append(cell)
+        elif t == "tr" and self._cur_row is not None:
+            self._table_rows.append(self._cur_row)
+            self._cur_row = None
+        elif t == "table":
+            if self._table_rows:
+                cols = max(len(r) for r in self._table_rows)
+                padded = [r + [""] * (cols - len(r)) for r in self._table_rows]
+                lines = [
+                    "| " + " | ".join(padded[0]) + " |",
+                    "| " + " | ".join(["---"] * cols) + " |",
+                ]
+                for row in padded[1:]:
+                    lines.append("| " + " | ".join(row) + " |")
+                self.blocks.append("\n".join(lines))
+            self._table_rows = []
+        elif t in ("ul", "ol"):
+            self._flush()
+            if self._list_stack:
+                self._list_stack.pop()
+            self._block_tag = None
+        elif t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "pre", "li"):
+            self._flush()
+            self._block_tag = None
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth > 0:
+            return
+        if self._in_cell:
+            self._cell_buf.append(data)
+        else:
+            self._buf.append(data)
+
+    def to_markdown(self) -> str:
+        self._flush()
+        return ("\n\n".join(self.blocks).rstrip() + "\n") if self.blocks else ""
+
+
+def html_to_markdown(file_bytes: bytes) -> bytes:
+    """Convert HTML safely offline into clean Markdown."""
+    html_text = file_bytes.decode("utf-8-sig", errors="replace")
+    parser = _SafeHTMLToMarkdownParser()
+    parser.feed(html_text)
+    parser.close()
+    return parser.to_markdown().encode("utf-8")
+
+
+def html_to_txt(file_bytes: bytes) -> bytes:
+    """Extract clean readable plain text from HTML offline (strips scripts/styles)."""
+    html_text = file_bytes.decode("utf-8-sig", errors="replace")
+    parser = _SafeOfflineHTMLParser()
+    parser.feed(html_text)
+    parser.close()
+    blocks = parser.finalize()
+    lines: list[str] = []
+    for kind, content in blocks:
+        if kind == "hr":
+            lines.append("-" * 32)
+        elif kind == "table":
+            for row in content:
+                lines.append(" | ".join(str(cell) for cell in row))
+        else:
+            # Remove minimal inline ReportLab XML tags produced by _SafeOfflineHTMLParser
+            plain = (
+                str(content)
+                .replace("<br/>", "\n")
+                .replace("<b>", "")
+                .replace("</b>", "")
+                .replace("<i>", "")
+                .replace("</i>", "")
+                .replace('<font name="Courier">', "")
+                .replace("</font>", "")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&")
+            )
+            lines.append(plain)
+    return ("\n\n".join(lines).rstrip() + "\n").encode("utf-8")
+
+
+def docx_to_html(file_bytes: bytes, title: str = "Document") -> bytes:
+    """Convert DOCX paragraphs, headings, lists, and tables to offline-safe HTML5."""
+    md_bytes = docx_to_markdown(file_bytes)
+    return markdown_to_html(md_bytes, title=title)
+
+
+def pptx_to_markdown(file_bytes: bytes) -> bytes:
+    """Convert PPTX slides, headings, bullets, and tables into structured Markdown."""
+    from pptx import Presentation
+
+    prs = Presentation(BytesIO(file_bytes))
+    sections: list[str] = []
+    for idx, slide in enumerate(prs.slides, 1):
+        parts: list[str] = []
+        title_shape = slide.shapes.title
+        title_text = (
+            title_shape.text.strip()
+            if title_shape is not None and title_shape.has_text_frame
+            else f"Slide {idx}"
+        )
+        parts.append(f"## {idx}. {title_text}")
+        for shape in slide.shapes:
+            if shape is title_shape:
+                continue
+            if shape.has_text_frame:
+                for para in shape.text_frame.paragraphs:
+                    line = para.text.strip()
+                    if line:
+                        parts.append(f"- {line}")
+            elif shape.has_table:
+                rows = [
+                    [
+                        c.text.replace("\n", " ").replace("|", "\\|").strip()
+                        for c in r.cells
+                    ]
+                    for r in shape.table.rows
+                ]
+                if rows:
+                    cols = max(len(r) for r in rows)
+                    padded = [r + [""] * (cols - len(r)) for r in rows]
+                    tbl_lines = [
+                        "| " + " | ".join(padded[0]) + " |",
+                        "| " + " | ".join(["---"] * cols) + " |",
+                    ]
+                    for r in padded[1:]:
+                        tbl_lines.append("| " + " | ".join(r) + " |")
+                    parts.append("\n".join(tbl_lines))
+        sections.append("\n\n".join(parts))
+    return ("\n\n---\n\n".join(sections).rstrip() + "\n").encode("utf-8")
+
+
+def pdf_to_markdown(file_bytes: bytes) -> bytes:
+    """Convert PDF text (with OCR fallback for scans) into structured Markdown."""
+    from converters.text import extract_text
+
+    extracted = extract_text(file_bytes, "pdf")
+    return txt_to_markdown(extracted.encode("utf-8"))

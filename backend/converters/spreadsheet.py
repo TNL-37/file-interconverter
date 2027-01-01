@@ -699,3 +699,66 @@ def csv_to_pdf(
         f"{base_name}.pdf",
         MIME_PDF,
     )
+
+
+def csv_to_json(
+    file_bytes: bytes,
+    base_name: str,
+    *,
+    delimiter: str | None = None,
+) -> tuple[bytes, str, str]:
+    """Convert UTF-8 CSV rows into a JSON array of objects using the header row."""
+    rows = _read_csv_rows(file_bytes, delimiter=delimiter)
+    records = _rows_to_records(rows)
+    return (
+        json.dumps(records, indent=2, ensure_ascii=False).encode("utf-8"),
+        f"{base_name}.json",
+        MIME_JSON,
+    )
+
+
+def json_to_csv(
+    file_bytes: bytes,
+    base_name: str,
+    *,
+    delimiter: str | None = None,
+) -> tuple[bytes, str, str]:
+    """Convert tabular JSON to UTF-8 CSV (or ZIP of CSVs for multi-sheet objects)."""
+    delim = delimiter if delimiter is not None else ","
+    sheets = _parse_json_to_sheets(file_bytes)
+    if len(sheets) == 1:
+        _, rows = next(iter(sheets.items()))
+        return _rows_to_csv_bytes(rows, delimiter=delim), f"{base_name}.csv", MIME_CSV
+
+    used_names: set[str] = set()
+    zip_buf = BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for s_name, rows in sheets.items():
+            entry = unique_filename(
+                f"{base_name}_{s_name}.csv",
+                used_names,
+                fallback="sheet.csv",
+                reserved=(),
+                allow_unicode=True,
+            )
+            zf.writestr(entry, _rows_to_csv_bytes(rows, delimiter=delim))
+    add_conversion_warning(
+        "JSON_MULTI_SHEET_ZIP",
+        f"JSON object defines {len(sheets)} tables; exported as a ZIP archive of CSV files.",
+        editable=True,
+        fallback_used=False,
+    )
+    return zip_buf.getvalue(), f"{base_name}_csvs.zip", "application/zip"
+
+
+def json_to_pdf(file_bytes: bytes, base_name: str) -> tuple[bytes, str, str]:
+    """Render tabular JSON data into a paginated ReportLab PDF table."""
+    sheets = _parse_json_to_sheets(file_bytes)
+    return _sheets_to_pdf_bytes(sheets), f"{base_name}.pdf", MIME_PDF
+
+
+def json_to_txt(file_bytes: bytes, base_name: str) -> tuple[bytes, str, str]:
+    """Format valid UTF-8 JSON cleanly as indented plain text."""
+    parsed = json.loads(file_bytes.decode("utf-8-sig"))
+    pretty = json.dumps(parsed, indent=2, ensure_ascii=False) + "\n"
+    return pretty.encode("utf-8"), f"{base_name}.txt", "text/plain; charset=utf-8"

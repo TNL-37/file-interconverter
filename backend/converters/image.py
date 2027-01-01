@@ -24,6 +24,7 @@ MIME_BMP = "image/bmp"
 MIME_TIFF = "image/tiff"
 MIME_HEIC = "image/heic"
 MIME_HEIF = "image/heif"
+MIME_ICO = "image/x-icon"
 MIME_PDF = "application/pdf"
 WHITE_RGB = (255, 255, 255)
 _SPOOL_MAX_BYTES = 8 * 1024 * 1024
@@ -60,6 +61,7 @@ IMAGE_MIME_TYPES: dict[str, str] = {
     "tiff": MIME_TIFF,
     "heic": MIME_HEIC,
     "heif": MIME_HEIF,
+    "ico": MIME_ICO,
 }
 
 IMAGE_PILLOW_FORMATS: dict[str, str] = {
@@ -71,11 +73,12 @@ IMAGE_PILLOW_FORMATS: dict[str, str] = {
     "tiff": "TIFF",
     "heic": "HEIF",
     "heif": "HEIF",
+    "ico": "ICO",
     "pdf": "PDF",
 }
 
 ALPHA_CAPABLE_TARGETS: frozenset[str] = frozenset(
-    {"png", "webp", "avif", "tiff", "heic", "heif"}
+    {"png", "webp", "avif", "tiff", "heic", "heif", "ico"}
 )
 LOSSY_QUALITY_FORMATS: frozenset[str] = frozenset({"JPEG", "WEBP", "AVIF", "HEIF"})
 RASTER_IMAGE_FORMATS: frozenset[str] = frozenset(IMAGE_MIME_TYPES)
@@ -502,3 +505,240 @@ def convert_image_bytes(
             for f in frames:
                 _safe_close(f)
     return pack_images_iter(frames, base_name, target, owns_images=True)
+
+
+_ICO_DEFAULT_SIZES: tuple[tuple[int, int], ...] = (
+    (16, 16),
+    (32, 32),
+    (48, 48),
+    (64, 64),
+    (128, 128),
+    (256, 256),
+)
+
+
+def encode_ico_bytes(img: Image.Image) -> bytes:
+    """Encode a PIL image as a square multi-resolution ICO icon preserving alpha."""
+    rgba = img.convert("RGBA") if img.mode != "RGBA" else img.copy()
+    try:
+        w, h = rgba.size
+        side = max(1, min(256, max(w, h)))
+        canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        try:
+            fitted = rgba.copy()
+            try:
+                fitted.thumbnail((side, side), Image.Resampling.LANCZOS)
+                paste_x = (side - fitted.width) // 2
+                paste_y = (side - fitted.height) // 2
+                canvas.alpha_composite(fitted, (paste_x, paste_y))
+            finally:
+                _safe_close(fitted)
+            sizes = [s for s in _ICO_DEFAULT_SIZES if s[0] <= side]
+            if (side, side) not in sizes and side >= 16:
+                sizes.append((side, side))
+            if not sizes:
+                sizes = [(side, side)]
+            buf = BytesIO()
+            canvas.save(buf, format="ICO", sizes=sizes)
+            return buf.getvalue()
+        finally:
+            _safe_close(canvas)
+    finally:
+        _safe_close(rgba)
+
+
+def convert_to_ico_bytes(
+    file_bytes: bytes, base_name: str, _target: str = "ico"
+) -> tuple[bytes, str, str]:
+    """Convert any supported image bytes into a multi-size Windows ICO favicon."""
+    img = load_oriented_image(file_bytes)
+    try:
+        return encode_ico_bytes(img), f"{base_name}.ico", MIME_ICO
+    finally:
+        _safe_close(img)
+
+
+def edit_image_bytes(
+    file_bytes: bytes,
+    source_ext: str,
+    *,
+    crop: tuple[int, int, int, int] | None = None,
+    resize_width: int | None = None,
+    resize_height: int | None = None,
+    keep_aspect: bool = True,
+    rotate: int = 0,
+    flip_h: bool = False,
+    flip_v: bool = False,
+    grayscale: bool = False,
+    quality: int | None = None,
+    target_format: str = "keep",
+    strip_metadata: bool = False,
+) -> tuple[bytes, str, str, dict[str, Any]]:
+    """Apply crop, rotate, flip, grayscale, resize, and re-encode safely."""
+    norm_source = "jpeg" if source_ext == "jpg" else source_ext.lower()
+    raw_target = (target_format or "keep").strip().lower()
+    if raw_target == "keep":
+        out_ext = norm_source
+    else:
+        out_ext = "jpeg" if raw_target == "jpg" else raw_target
+    if out_ext not in IMAGE_MIME_TYPES:
+        raise ValidationError(
+            f"Unsupported image output format: {out_ext}.",
+            code="UNSUPPORTED_FORMAT",
+        )
+    if out_ext in ("heic", "heif") and not is_heif_available():
+        raise ValidationError(
+            "HEIC/HEIF codec is not available on this server.",
+            code="UNSUPPORTED_FORMAT",
+        )
+    if rotate not in (0, 90, 180, 270):
+        raise ValidationError(
+            "Rotation must be 0, 90, 180, or 270 degrees.",
+            code="VALIDATION_ERROR",
+        )
+
+    img = load_oriented_image(file_bytes)
+    meta = {} if strip_metadata else _extract_image_metadata(img)
+    orig_w, orig_h = img.size
+    original_size = len(file_bytes)
+    working = img
+    owned: list[Image.Image] = [img]
+
+    try:
+        # 1. Rotate clockwise (PIL rotate is counter-clockwise)
+        if rotate:
+            rot = working.rotate(-rotate, expand=True)
+            owned.append(rot)
+            working = rot
+
+        # 2. Flip
+        if flip_h:
+            fh = ImageOps.mirror(working)
+            owned.append(fh)
+            working = fh
+        if flip_v:
+            fv = ImageOps.flip(working)
+            owned.append(fv)
+            working = fv
+
+        # 3. Crop (x, y, width, height) in current oriented pixel space
+        if crop is not None:
+            cx, cy, cw, ch = crop
+            cur_w, cur_h = working.size
+            if cx < 0 or cy < 0 or cw < 1 or ch < 1:
+                raise ValidationError(
+                    "Crop coordinates must be non-negative with positive width and height.",
+                    code="VALIDATION_ERROR",
+                )
+            if cx + cw > cur_w or cy + ch > cur_h:
+                raise ValidationError(
+                    f"Crop box ({cx},{cy},{cw}x{ch}) exceeds image dimensions ({cur_w}x{cur_h}).",
+                    code="VALIDATION_ERROR",
+                )
+            cropped = working.crop((cx, cy, cx + cw, cy + ch))
+            owned.append(cropped)
+            working = cropped
+
+        # 4. Resize
+        if resize_width is not None or resize_height is not None:
+            cur_w, cur_h = working.size
+            max_side = 8192
+            if resize_width is not None and (
+                resize_width < 1 or resize_width > max_side
+            ):
+                raise ValidationError(
+                    f"Target width must be between 1 and {max_side} px.",
+                    code="VALIDATION_ERROR",
+                )
+            if resize_height is not None and (
+                resize_height < 1 or resize_height > max_side
+            ):
+                raise ValidationError(
+                    f"Target height must be between 1 and {max_side} px.",
+                    code="VALIDATION_ERROR",
+                )
+            if keep_aspect:
+                if resize_width is not None and resize_height is not None:
+                    ratio = min(resize_width / cur_w, resize_height / cur_h)
+                    new_w = max(1, round(cur_w * ratio))
+                    new_h = max(1, round(cur_h * ratio))
+                elif resize_width is not None:
+                    ratio = resize_width / cur_w
+                    new_w = resize_width
+                    new_h = max(1, round(cur_h * ratio))
+                else:
+                    assert resize_height is not None
+                    ratio = resize_height / cur_h
+                    new_w = max(1, round(cur_w * ratio))
+                    new_h = resize_height
+            else:
+                new_w = resize_width if resize_width is not None else cur_w
+                new_h = resize_height if resize_height is not None else cur_h
+            if new_w * new_h > settings.max_image_pixels:
+                raise ValidationError(
+                    "Resized dimensions exceed the server pixel safety limit.",
+                    code="VALIDATION_ERROR",
+                )
+            resized = working.resize((new_w, new_h), Image.Resampling.LANCZOS)
+            owned.append(resized)
+            working = resized
+
+        # 5. Grayscale
+        if grayscale:
+            gray = ImageOps.grayscale(working)
+            owned.append(gray)
+            working = gray
+
+        out_w, out_h = working.size
+        if out_ext == "ico":
+            out_bytes = encode_ico_bytes(working)
+        else:
+            fmt = IMAGE_PILLOW_FORMATS[out_ext]
+            prepared, created_prep = _prepare_for_format(working, fmt)
+            if created_prep:
+                owned.append(prepared)
+            save_kwargs: dict[str, Any] = {}
+            if not strip_metadata and fmt in ("JPEG", "PNG", "TIFF", "WEBP", "AVIF"):
+                if "icc_profile" in meta:
+                    save_kwargs["icc_profile"] = meta["icc_profile"]
+                if "dpi" in meta and fmt in ("JPEG", "PNG", "TIFF"):
+                    save_kwargs["dpi"] = meta["dpi"]
+            if fmt in LOSSY_QUALITY_FORMATS:
+                save_kwargs["quality"] = (
+                    int(quality) if quality is not None else effective_jpeg_quality()
+                )
+                if fmt == "JPEG":
+                    save_kwargs["optimize"] = True
+            elif fmt == "TIFF":
+                save_kwargs["compression"] = "tiff_lzw"
+            elif fmt == "PNG":
+                save_kwargs["optimize"] = True
+            buf = BytesIO()
+            prepared.save(buf, format=fmt, **save_kwargs)
+            out_bytes = buf.getvalue()
+
+        compressed_size = len(out_bytes)
+        reduction_pct = (
+            round(
+                ((original_size - compressed_size) / max(1, original_size)) * 100.0, 2
+            )
+            if compressed_size < original_size
+            else 0.0
+        )
+        return (
+            out_bytes,
+            out_ext,
+            IMAGE_MIME_TYPES[out_ext],
+            {
+                "original_size": original_size,
+                "output_size": compressed_size,
+                "reduction_pct": reduction_pct,
+                "orig_width": orig_w,
+                "orig_height": orig_h,
+                "width": out_w,
+                "height": out_h,
+            },
+        )
+    finally:
+        for obj in reversed(owned):
+            _safe_close(obj)

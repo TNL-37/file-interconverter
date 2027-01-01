@@ -14,8 +14,10 @@ from pypdf import PdfWriter
 
 from config import settings
 from converters.image import (
+    MIME_ICO,
     RASTER_IMAGE_FORMATS,
     convert_image_bytes,
+    convert_to_ico_bytes,
     get_available_image_formats,
     load_oriented_image,
     pack_images_iter,
@@ -23,8 +25,14 @@ from converters.image import (
 from converters.markup import (
     MIME_HTML,
     MIME_MD,
+    docx_to_html,
     docx_to_markdown,
+    html_to_markdown,
     html_to_pdf,
+    html_to_txt,
+    pdf_to_markdown,
+    pptx_to_markdown,
+    txt_to_html,
     markdown_to_docx,
     markdown_to_html,
     markdown_to_pdf,
@@ -68,8 +76,12 @@ from converters.spreadsheet import (
     MIME_CSV,
     MIME_JSON,
     MIME_XLSX,
+    csv_to_json,
     csv_to_pdf,
     csv_to_xlsx,
+    json_to_csv,
+    json_to_pdf,
+    json_to_txt,
     json_to_xlsx,
     xlsx_to_csv,
     xlsx_to_json,
@@ -325,6 +337,66 @@ def _html_to_pdf_handler(
     file_bytes: bytes, base_name: str, _target: str
 ) -> tuple[bytes, str, str]:
     return html_to_pdf(file_bytes), f"{base_name}.pdf", MIME_PDF
+
+
+def _csv_to_json_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return csv_to_json(file_bytes, base_name, delimiter=get_csv_delimiter())
+
+
+def _json_to_csv_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return json_to_csv(file_bytes, base_name, delimiter=get_csv_delimiter())
+
+
+def _json_to_pdf_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return json_to_pdf(file_bytes, base_name)
+
+
+def _json_to_txt_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return json_to_txt(file_bytes, base_name)
+
+
+def _txt_to_html_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return txt_to_html(file_bytes, title=base_name), f"{base_name}.html", MIME_HTML
+
+
+def _html_to_txt_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return html_to_txt(file_bytes), f"{base_name}.txt", MIME_TXT
+
+
+def _html_to_md_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return html_to_markdown(file_bytes), f"{base_name}.md", MIME_MD
+
+
+def _docx_to_html_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return docx_to_html(file_bytes, title=base_name), f"{base_name}.html", MIME_HTML
+
+
+def _pptx_to_md_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return pptx_to_markdown(file_bytes), f"{base_name}.md", MIME_MD
+
+
+def _pdf_to_md_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return pdf_to_markdown(file_bytes), f"{base_name}.md", MIME_MD
 
 
 _OCR_WARNING = (
@@ -596,6 +668,82 @@ def _build_dispatch_table() -> dict[tuple[str, str], ConverterSpec]:
         warning="Supports JSON arrays of objects, row arrays, or {sheetName: [...]} objects.",
     )
 
+    # Extended markup, document, tabular & favicon (ICO) routes
+    table[("txt", "html")] = ConverterSpec(
+        _txt_to_html_handler, engine="html-escaper", lossy=False
+    )
+    table[("html", "txt")] = ConverterSpec(
+        _html_to_txt_handler,
+        engine="html.parser",
+        lossy=True,
+        warning=_HTML_OFFLINE_WARNING,
+    )
+    table[("html", "md")] = ConverterSpec(
+        _html_to_md_handler,
+        engine="html.parser+markdown",
+        lossy=True,
+        warning=_HTML_OFFLINE_WARNING,
+    )
+    table[("docx", "html")] = ConverterSpec(
+        _docx_to_html_handler,
+        engine="python-docx+markdown-it-py",
+        lossy=True,
+        warning="Preserves headings, emphasis, lists, and tables; images are dropped.",
+    )
+    table[("pptx", "md")] = ConverterSpec(
+        _pptx_to_md_handler,
+        engine="python-pptx+markdown",
+        lossy=True,
+        warning="Exports slide titles, bullets, and tables; visual styling is dropped.",
+    )
+    table[("pdf", "md")] = ConverterSpec(
+        _pdf_to_md_handler,
+        engine="pypdf+pytesseract+markdown",
+        lossy=True,
+        warning="Text-only Markdown export; layout and images are dropped.",
+        modes=("standard", "ocr"),
+    )
+    table[("csv", "json")] = ConverterSpec(
+        _csv_to_json_handler, engine="csv+json", lossy=False
+    )
+    table[("json", "csv")] = ConverterSpec(
+        _json_to_csv_handler,
+        engine="json+csv",
+        lossy=True,
+        warning="Supports tabular JSON arrays or {sheetName: [...]} objects (ZIP if multiple tables).",
+    )
+    table[("json", "pdf")] = ConverterSpec(
+        _json_to_pdf_handler,
+        engine="json+reportlab",
+        lossy=True,
+        warning="Large JSON tables are bounded to 2,000 rows and 20 columns in PDF.",
+    )
+    table[("json", "txt")] = ConverterSpec(
+        _json_to_txt_handler, engine="json", lossy=False
+    )
+    table[("ico", "ico")] = ConverterSpec(
+        _passthrough("ico", MIME_ICO), engine="passthrough", lossy=False
+    )
+    for img_fmt in img_formats:
+        ico_eng = "pillow-heif+pillow" if img_fmt in ("heic", "heif") else "pillow"
+        table[(img_fmt, "ico")] = ConverterSpec(
+            convert_to_ico_bytes,
+            engine=ico_eng,
+            lossy=True,
+            warning="Packages image as a square multi-size favicon (16–256 px) preserving alpha.",
+        )
+        table[("ico", img_fmt)] = ConverterSpec(
+            convert_image_bytes,
+            engine=ico_eng,
+            lossy=img_fmt in _LOSSY_IMG_TARGETS,
+            warning="Extracts the highest-resolution frame stored inside the ICO file.",
+            modes=(
+                ("standard", "fast", "high_quality")
+                if img_fmt in _LOSSY_IMG_TARGETS
+                else ("standard",)
+            ),
+        )
+
     return table
 
 
@@ -809,6 +957,8 @@ def get_formats_payload() -> dict[str, Any]:
             "modern_images": list(get_available_image_formats()),
             "searchable_pdf_ocr": True,
             "ocr_preprocess": True,
+            "image_edit": True,
+            "ico_export": True,
             "queue_mode": settings.queue_mode,
         },
     }

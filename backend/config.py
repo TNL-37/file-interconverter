@@ -27,6 +27,7 @@ BASE_SUPPORTED_FORMATS: tuple[str, ...] = (
     "xlsx",
     "csv",
     "json",
+    "ico",
 )
 
 
