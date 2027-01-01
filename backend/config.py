@@ -11,14 +11,38 @@ DEFAULT_ALLOWED_ORIGINS = (
     "http://localhost:3000,"
     "http://127.0.0.1:5500"
 )
-DEFAULT_SUPPORTED_FORMATS: tuple[str, ...] = (
+BASE_SUPPORTED_FORMATS: tuple[str, ...] = (
     "png",
     "jpeg",
+    "webp",
+    "avif",
+    "bmp",
+    "tiff",
     "pdf",
     "docx",
     "pptx",
     "txt",
+    "md",
+    "html",
+    "xlsx",
+    "csv",
+    "json",
 )
+
+
+def detect_supported_formats() -> tuple[str, ...]:
+    """Return supported formats including optional codecs only when importable."""
+    formats = list(BASE_SUPPORTED_FORMATS)
+    try:
+        import pillow_heif  # noqa: F401
+
+        formats.extend(["heic", "heif"])
+    except Exception:
+        pass
+    return tuple(formats)
+
+
+DEFAULT_SUPPORTED_FORMATS: tuple[str, ...] = detect_supported_formats()
 
 
 def _env_int(name: str, default: int, min_value: int = 0) -> int:
@@ -82,6 +106,10 @@ class Config:
     max_pdf_pages: int
     max_image_pixels: int
     max_rendered_pixels: int
+    max_spreadsheet_rows: int
+    max_spreadsheet_cols: int
+    max_spreadsheet_sheets: int
+    max_image_frames: int
     max_zip_entries: int
     max_zip_uncompressed_mb: int
     max_zip_compression_ratio: int
@@ -141,6 +169,10 @@ class Config:
             "max_batch_total_mb": self.max_batch_total_mb,
             "max_image_pixels": self.max_image_pixels,
             "max_rendered_pixels": self.max_rendered_pixels,
+            "max_spreadsheet_rows": self.max_spreadsheet_rows,
+            "max_spreadsheet_cols": self.max_spreadsheet_cols,
+            "max_spreadsheet_sheets": self.max_spreadsheet_sheets,
+            "max_image_frames": self.max_image_frames,
         }
 
     def feature_flags(self) -> dict[str, bool]:
@@ -155,7 +187,7 @@ class Config:
     def from_env(cls) -> Config:
         """Build a Config snapshot from current environment variables."""
         return cls(
-            supported_formats=DEFAULT_SUPPORTED_FORMATS,
+            supported_formats=detect_supported_formats(),
             max_file_size_mb=_env_int("MAX_FILE_SIZE_MB", 15, min_value=1),
             max_batch_files=_env_int("MAX_BATCH_FILES", 5, min_value=1),
             max_batch_total_mb=_env_int("MAX_BATCH_TOTAL_MB", 50, min_value=1),
@@ -165,6 +197,10 @@ class Config:
             max_rendered_pixels=_env_int(
                 "MAX_RENDERED_PIXELS", 180_000_000, min_value=1000
             ),
+            max_spreadsheet_rows=_env_int("MAX_SPREADSHEET_ROWS", 50_000, min_value=1),
+            max_spreadsheet_cols=_env_int("MAX_SPREADSHEET_COLS", 256, min_value=1),
+            max_spreadsheet_sheets=_env_int("MAX_SPREADSHEET_SHEETS", 25, min_value=1),
+            max_image_frames=_env_int("MAX_IMAGE_FRAMES", 30, min_value=1),
             max_zip_entries=_env_int("MAX_ZIP_ENTRIES", 2000, min_value=10),
             max_zip_uncompressed_mb=_env_int(
                 "MAX_ZIP_UNCOMPRESSED_MB", 200, min_value=1

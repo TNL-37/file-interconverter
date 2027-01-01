@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+import json
 import re
 import stat
 import struct
@@ -123,7 +124,8 @@ class ValidationError(ValueError):
 def normalize_ext(ext: str) -> str:
     """Normalize a file extension string to its canonical lowercase form."""
     normalized = ext.lower().strip().lstrip(".")
-    return "jpeg" if normalized == "jpg" else normalized
+    aliases = {"jpg": "jpeg", "tif": "tiff", "markdown": "md", "htm": "html"}
+    return aliases.get(normalized, normalized)
 
 
 def _reject_raw_zip_null_bytes(file_bytes: bytes) -> None:
@@ -387,7 +389,7 @@ def validate_file_content(
                 "Corrupted or unreadable PDF file.", code="CONTENT_MISMATCH"
             ) from exc
 
-    elif ext in ("png", "jpeg"):
+    elif ext in ("png", "jpeg", "webp", "avif", "bmp", "tiff", "heic", "heif"):
         if ext == "png" and not file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValidationError(
                 "File content is not a valid PNG image.", code="CONTENT_MISMATCH"
@@ -396,6 +398,66 @@ def validate_file_content(
             raise ValidationError(
                 "File content is not a valid JPEG image.", code="CONTENT_MISMATCH"
             )
+        if ext == "webp" and not (
+            len(file_bytes) >= 12
+            and file_bytes[:4] == b"RIFF"
+            and file_bytes[8:12] == b"WEBP"
+        ):
+            raise ValidationError(
+                "File content is not a valid WebP image.", code="CONTENT_MISMATCH"
+            )
+        if ext == "avif" and not (
+            len(file_bytes) >= 12
+            and file_bytes[4:8] == b"ftyp"
+            and file_bytes[8:12] in (b"avif", b"avis", b"mif1", b"msf1")
+        ):
+            raise ValidationError(
+                "File content is not a valid AVIF image.", code="CONTENT_MISMATCH"
+            )
+        if ext in ("heic", "heif") and not (
+            len(file_bytes) >= 12
+            and file_bytes[4:8] == b"ftyp"
+            and file_bytes[8:12]
+            in (
+                b"heic",
+                b"heix",
+                b"hevc",
+                b"hevx",
+                b"heim",
+                b"heis",
+                b"hevm",
+                b"hevs",
+                b"mif1",
+                b"msf1",
+            )
+        ):
+            raise ValidationError(
+                f"File content is not a valid {ext.upper()} image.",
+                code="CONTENT_MISMATCH",
+            )
+        if ext == "bmp" and not file_bytes.startswith(b"BM"):
+            raise ValidationError(
+                "File content is not a valid BMP image.", code="CONTENT_MISMATCH"
+            )
+        if ext == "tiff" and file_bytes[:4] not in (
+            b"II*\x00",
+            b"MM\x00*",
+            b"II+\x00",
+            b"MM\x00+",
+        ):
+            raise ValidationError(
+                "File content is not a valid TIFF image.", code="CONTENT_MISMATCH"
+            )
+        if ext in ("heic", "heif"):
+            try:
+                import pillow_heif
+
+                pillow_heif.register_heif_opener()
+            except Exception as exc:
+                raise ValidationError(
+                    "HEIC/HEIF codec is not available on this server.",
+                    code="UNSUPPORTED_FORMAT",
+                ) from exc
         try:
             with Image.open(BytesIO(file_bytes)) as img:
                 img.verify()
@@ -415,10 +477,23 @@ def validate_file_content(
             label=ext.upper(),
         )
 
-    elif ext == "txt":
+    elif ext in ("txt", "md", "html", "csv"):
         if b"\x00" in file_bytes[:4096]:
             raise ValidationError(
-                "Binary file uploaded with .txt extension.", code="CONTENT_MISMATCH"
+                f"Binary file uploaded with .{ext} extension.", code="CONTENT_MISMATCH"
             )
+
+    elif ext == "json":
+        if b"\x00" in file_bytes[:4096]:
+            raise ValidationError(
+                "Binary file uploaded with .json extension.", code="CONTENT_MISMATCH"
+            )
+        try:
+            decoded = file_bytes.decode("utf-8-sig")
+            json.loads(decoded)
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            raise ValidationError(
+                "File content is not valid UTF-8 JSON.", code="CONTENT_MISMATCH"
+            ) from exc
 
     return ext

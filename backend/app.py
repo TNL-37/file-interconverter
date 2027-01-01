@@ -195,6 +195,9 @@ def create_app(
             "X-Conversion-Warnings",
             "X-Conversion-Fallback",
             "X-Conversion-Editable",
+            "X-Original-Size",
+            "X-Compressed-Size",
+            "X-Size-Reduction-Pct",
         ],
     )
 

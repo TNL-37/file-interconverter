@@ -12,14 +12,27 @@ from pypdf import PdfWriter
 
 from config import settings
 from converters.image import (
+    RASTER_IMAGE_FORMATS,
     convert_image_bytes,
+    get_available_image_formats,
     load_oriented_image,
     pack_images_iter,
 )
+from converters.markup import (
+    MIME_HTML,
+    MIME_MD,
+    docx_to_markdown,
+    html_to_pdf,
+    markdown_to_docx,
+    markdown_to_html,
+    markdown_to_pdf,
+    txt_to_markdown,
+)
+from converters.ocr import images_to_searchable_pdf
 from converters.office import (
-    check_deadline,
     MIME_DOCX,
     MIME_PPTX,
+    check_deadline,
     convert_with_libreoffice,
     images_to_docx_iter,
     images_to_pptx_iter,
@@ -30,15 +43,36 @@ from converters.options import (
     MERGE_WARNINGS,
     conversion_mode,
     effective_render_scale,
+    get_conversion_mode,
+    get_csv_delimiter,
+    get_formula_mode,
     get_image_max_dim_payload,
     get_image_quality_payload,
     get_modes_payload,
+    get_ocr_auto_orient,
+    get_ocr_lang,
     get_ocr_languages_payload,
+    get_ocr_preprocess,
+    get_sheet_name,
     image_max_dim,
     image_quality,
+    ocr_auto_orient,
     ocr_language,
+    ocr_preprocessing,
+    spreadsheet_options,
 )
 from converters.pdf import MIME_PDF, append_pdf_pages, iter_pdf_pages, pdf_to_docx
+from converters.spreadsheet import (
+    MIME_CSV,
+    MIME_JSON,
+    MIME_XLSX,
+    csv_to_pdf,
+    csv_to_xlsx,
+    json_to_xlsx,
+    xlsx_to_csv,
+    xlsx_to_json,
+    xlsx_to_pdf,
+)
 from converters.text import MIME_TXT, extract_text, text_to_pdf
 from validators import ValidationError
 
@@ -76,17 +110,65 @@ def _img_to_pptx(
     return data, f"{base_name}.pptx", MIME_PPTX
 
 
+def _img_to_pdf_handler(
+    file_bytes: bytes, base_name: str, target: str
+) -> tuple[bytes, str, str]:
+    if get_conversion_mode() == "ocr":
+        img = load_oriented_image(file_bytes)
+        data, _ = images_to_searchable_pdf(
+            [img],
+            lang=get_ocr_lang(),
+            preprocess=get_ocr_preprocess(),
+            auto_orient=get_ocr_auto_orient(),
+            owns_images=True,
+        )
+        return data, f"{base_name}.pdf", MIME_PDF
+    return convert_image_bytes(file_bytes, base_name, target)
+
+
+def _pdf_to_pdf_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    if get_conversion_mode() == "ocr":
+        scale = effective_render_scale(settings.pdf_render_scale, mode="ocr")
+        pages = list(iter_pdf_pages(file_bytes, scale=scale))
+        data, _ = images_to_searchable_pdf(
+            pages,
+            lang=get_ocr_lang(),
+            preprocess=get_ocr_preprocess(),
+            auto_orient=get_ocr_auto_orient(),
+            owns_images=True,
+        )
+        return data, f"{base_name}.pdf", MIME_PDF
+    return file_bytes, f"{base_name}.pdf", MIME_PDF
+
+
 def _to_pdf_bytes(file_bytes: bytes, source: str) -> bytes:
     """Normalize any supported format into PDF bytes for rendering or merging."""
     if source == "pdf":
         return file_bytes
-    if source in ("png", "jpeg"):
+    if source in RASTER_IMAGE_FORMATS:
         data, _, _ = convert_image_bytes(file_bytes, "tmp", "pdf")
         return data
     if source in ("docx", "pptx"):
         return convert_with_libreoffice(file_bytes, source, "pdf").getvalue()
     if source == "txt":
         return text_to_pdf(file_bytes.decode("utf-8", errors="replace")).getvalue()
+    if source == "md":
+        return markdown_to_pdf(file_bytes)
+    if source == "html":
+        return html_to_pdf(file_bytes)
+    if source == "csv":
+        data, _, _ = csv_to_pdf(file_bytes, "csv", delimiter=get_csv_delimiter())
+        return data
+    if source == "xlsx":
+        data, _, _ = xlsx_to_pdf(
+            file_bytes,
+            "sheet",
+            sheet=get_sheet_name(),
+            formula_mode=get_formula_mode(),
+        )
+        return data
     raise ValidationError(f"Cannot normalize {source} to PDF.")
 
 
@@ -155,70 +237,176 @@ def _pdf_to_pptx_handler(
     return images_to_pptx_iter(pages, owns_images=True), f"{base_name}.pptx", MIME_PPTX
 
 
+def _xlsx_to_csv_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return xlsx_to_csv(
+        file_bytes,
+        base_name,
+        sheet=get_sheet_name(),
+        delimiter=get_csv_delimiter(),
+        formula_mode=get_formula_mode(),
+    )
+
+
+def _csv_to_xlsx_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return csv_to_xlsx(file_bytes, base_name, delimiter=get_csv_delimiter())
+
+
+def _xlsx_to_json_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return xlsx_to_json(
+        file_bytes,
+        base_name,
+        sheet=get_sheet_name(),
+        formula_mode=get_formula_mode(),
+    )
+
+
+def _json_to_xlsx_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return json_to_xlsx(file_bytes, base_name)
+
+
+def _xlsx_to_pdf_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return xlsx_to_pdf(
+        file_bytes,
+        base_name,
+        sheet=get_sheet_name(),
+        formula_mode=get_formula_mode(),
+    )
+
+
+def _csv_to_pdf_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return csv_to_pdf(file_bytes, base_name, delimiter=get_csv_delimiter())
+
+
+def _md_to_html_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return markdown_to_html(file_bytes, title=base_name), f"{base_name}.html", MIME_HTML
+
+
+def _md_to_pdf_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return markdown_to_pdf(file_bytes), f"{base_name}.pdf", MIME_PDF
+
+
+def _md_to_docx_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return markdown_to_docx(file_bytes), f"{base_name}.docx", MIME_DOCX
+
+
+def _txt_to_md_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return txt_to_markdown(file_bytes), f"{base_name}.md", MIME_MD
+
+
+def _docx_to_md_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return docx_to_markdown(file_bytes), f"{base_name}.md", MIME_MD
+
+
+def _html_to_pdf_handler(
+    file_bytes: bytes, base_name: str, _target: str
+) -> tuple[bytes, str, str]:
+    return html_to_pdf(file_bytes), f"{base_name}.pdf", MIME_PDF
+
+
 _OCR_WARNING = (
-    "OCR text extraction (English) depends on image clarity; "
+    "OCR text extraction depends on image clarity and installed language packs; "
     "layout and graphics are dropped."
 )
-_DOC_IMAGE_WARNING = (
-    "Pages are rasterized to images (multi-page documents return a ZIP)."
-)
+_DOC_IMAGE_WARNING = "Pages are rasterized to images (multi-page documents return a ZIP; TIFF stays multi-page)."
 _TXT_IMAGE_WARNING = "Text is rendered to pages and rasterized to images."
 _TEXT_ONLY_WARNING = (
     "Text-only extraction; layout and embedded images are not preserved."
 )
+_HTML_OFFLINE_WARNING = "Offline safe HTML rendering ignores scripts, styles, iframes, and remote resources."
+_LOSSY_IMG_TARGETS = frozenset({"jpeg", "webp", "avif", "heic", "heif"})
+_ALPHA_DROPPING_TARGETS = frozenset({"jpeg", "bmp"})
 
-DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = {
-    # Image -> Any
-    ("png", "png"): ConverterSpec(convert_image_bytes, engine="pillow", lossy=False),
-    ("png", "jpeg"): ConverterSpec(
-        convert_image_bytes,
-        engine="pillow",
-        lossy=True,
-        warning="JPEG compression is lossy and drops transparency.",
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("png", "pdf"): ConverterSpec(convert_image_bytes, engine="pillow", lossy=False),
-    ("png", "docx"): ConverterSpec(
-        _img_to_docx, engine="pillow+python-docx", lossy=False
-    ),
-    ("png", "pptx"): ConverterSpec(
-        _img_to_pptx, engine="pillow+python-pptx", lossy=False
-    ),
-    ("png", "txt"): ConverterSpec(
-        _text_based("png", "txt"),
-        engine="pytesseract",
-        lossy=True,
-        warning=_OCR_WARNING,
-    ),
-    ("jpeg", "png"): ConverterSpec(convert_image_bytes, engine="pillow", lossy=False),
-    ("jpeg", "jpeg"): ConverterSpec(
-        convert_image_bytes,
-        engine="pillow",
-        lossy=False,
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("jpeg", "pdf"): ConverterSpec(convert_image_bytes, engine="pillow", lossy=False),
-    ("jpeg", "docx"): ConverterSpec(
-        _img_to_docx, engine="pillow+python-docx", lossy=False
-    ),
-    ("jpeg", "pptx"): ConverterSpec(
-        _img_to_pptx, engine="pillow+python-pptx", lossy=False
-    ),
-    ("jpeg", "txt"): ConverterSpec(
-        _text_based("jpeg", "txt"),
-        engine="pytesseract",
-        lossy=True,
-        warning=_OCR_WARNING,
-    ),
+
+def _build_dispatch_table() -> dict[tuple[str, str], ConverterSpec]:
+    img_formats = get_available_image_formats()
+    table: dict[tuple[str, str], ConverterSpec] = {}
+
+    # Image -> Image, PDF, DOCX, PPTX, TXT
+    for src in img_formats:
+        src_engine = "pillow-heif+pillow" if src in ("heic", "heif") else "pillow"
+        for tgt in img_formats:
+            tgt_engine = (
+                "pillow-heif+pillow"
+                if (src in ("heic", "heif") or tgt in ("heic", "heif"))
+                else "pillow"
+            )
+            lossy = tgt in _LOSSY_IMG_TARGETS and not (src == tgt == "jpeg")
+            warning = None
+            if tgt == "jpeg" and src != "jpeg":
+                warning = "JPEG compression is lossy and drops transparency."
+            elif tgt == "bmp" and src != "bmp":
+                warning = (
+                    "BMP drops transparency and produces large uncompressed output."
+                )
+            elif tgt in ("webp", "avif", "heic", "heif") and src != tgt:
+                warning = (
+                    f"{tgt.upper()} uses lossy encoding tuned by the quality slider."
+                )
+            modes = (
+                ("standard", "fast", "high_quality")
+                if tgt in _LOSSY_IMG_TARGETS
+                else ("standard",)
+            )
+            table[(src, tgt)] = ConverterSpec(
+                convert_image_bytes,
+                engine=tgt_engine,
+                lossy=lossy,
+                warning=warning,
+                modes=modes,
+            )
+
+        table[(src, "pdf")] = ConverterSpec(
+            _img_to_pdf_handler,
+            engine=f"{src_engine}+pytesseract",
+            lossy=False,
+            warning="Use Force OCR mode to embed a searchable text layer.",
+            modes=("standard", "ocr"),
+        )
+        table[(src, "docx")] = ConverterSpec(
+            _img_to_docx, engine=f"{src_engine}+python-docx", lossy=False
+        )
+        table[(src, "pptx")] = ConverterSpec(
+            _img_to_pptx, engine=f"{src_engine}+python-pptx", lossy=False
+        )
+        table[(src, "txt")] = ConverterSpec(
+            _text_based(src, "txt"),
+            engine="pytesseract",
+            lossy=True,
+            warning=_OCR_WARNING,
+        )
+
     # Office -> PDF (LibreOffice headless)
-    ("docx", "pdf"): ConverterSpec(
+    table[("docx", "pdf")] = ConverterSpec(
         _office_to_pdf("docx"), engine="libreoffice", lossy=False
-    ),
-    ("pptx", "pdf"): ConverterSpec(
+    )
+    table[("pptx", "pdf")] = ConverterSpec(
         _office_to_pdf("pptx"), engine="libreoffice", lossy=False
-    ),
+    )
+
     # PDF -> DOCX / PPTX
-    ("pdf", "docx"): ConverterSpec(
+    table[("pdf", "docx")] = ConverterSpec(
         _pdf_to_docx_handler,
         engine="pdf2docx",
         lossy=True,
@@ -235,129 +423,181 @@ DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = {
             "fast",
             "high_quality",
         ),
-    ),
-    ("pdf", "pptx"): ConverterSpec(
+    )
+    table[("pdf", "pptx")] = ConverterSpec(
         _pdf_to_pptx_handler,
         engine="pypdfium2+python-pptx",
         lossy=True,
         warning="PDF->PPTX renders each page as an image slide (not editable text).",
         modes=("standard", "fast", "high_quality"),
-    ),
+    )
+
     # Document -> Images
-    ("pdf", "png"): ConverterSpec(
-        _doc_to_images("pdf"),
-        engine="pypdfium2+pillow",
-        lossy=True,
-        warning=_DOC_IMAGE_WARNING,
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("pdf", "jpeg"): ConverterSpec(
-        _doc_to_images("pdf"),
-        engine="pypdfium2+pillow",
-        lossy=True,
-        warning=_DOC_IMAGE_WARNING,
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("docx", "png"): ConverterSpec(
-        _doc_to_images("docx"),
-        engine="libreoffice+pypdfium2",
-        lossy=True,
-        warning=_DOC_IMAGE_WARNING,
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("docx", "jpeg"): ConverterSpec(
-        _doc_to_images("docx"),
-        engine="libreoffice+pypdfium2",
-        lossy=True,
-        warning=_DOC_IMAGE_WARNING,
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("pptx", "png"): ConverterSpec(
-        _doc_to_images("pptx"),
-        engine="libreoffice+pypdfium2",
-        lossy=True,
-        warning=_DOC_IMAGE_WARNING,
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("pptx", "jpeg"): ConverterSpec(
-        _doc_to_images("pptx"),
-        engine="libreoffice+pypdfium2",
-        lossy=True,
-        warning=_DOC_IMAGE_WARNING,
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("txt", "png"): ConverterSpec(
-        _doc_to_images("txt"),
-        engine="reportlab+pypdfium2",
-        lossy=True,
-        warning=_TXT_IMAGE_WARNING,
-        modes=("standard", "fast", "high_quality"),
-    ),
-    ("txt", "jpeg"): ConverterSpec(
-        _doc_to_images("txt"),
-        engine="reportlab+pypdfium2",
-        lossy=True,
-        warning=_TXT_IMAGE_WARNING,
-        modes=("standard", "fast", "high_quality"),
-    ),
+    for doc_src, eng, warn in (
+        ("pdf", "pypdfium2+pillow", _DOC_IMAGE_WARNING),
+        ("docx", "libreoffice+pypdfium2", _DOC_IMAGE_WARNING),
+        ("pptx", "libreoffice+pypdfium2", _DOC_IMAGE_WARNING),
+        ("txt", "reportlab+pypdfium2", _TXT_IMAGE_WARNING),
+    ):
+        for img_tgt in img_formats:
+            table[(doc_src, img_tgt)] = ConverterSpec(
+                _doc_to_images(doc_src),
+                engine=eng,
+                lossy=True,
+                warning=warn,
+                modes=("standard", "fast", "high_quality"),
+            )
+
     # Remaining Document -> Document
-    ("txt", "txt"): ConverterSpec(
+    table[("txt", "txt")] = ConverterSpec(
         _text_based("txt", "txt"), engine="passthrough", lossy=False
-    ),
-    ("txt", "pdf"): ConverterSpec(
+    )
+    table[("txt", "pdf")] = ConverterSpec(
         _text_based("txt", "pdf"), engine="reportlab", lossy=False
-    ),
-    ("txt", "docx"): ConverterSpec(
+    )
+    table[("txt", "docx")] = ConverterSpec(
         _text_based("txt", "docx"), engine="python-docx", lossy=False
-    ),
-    ("txt", "pptx"): ConverterSpec(
+    )
+    table[("txt", "pptx")] = ConverterSpec(
         _text_based("txt", "pptx"), engine="python-pptx", lossy=False
-    ),
-    ("pdf", "txt"): ConverterSpec(
+    )
+    table[("txt", "md")] = ConverterSpec(
+        _txt_to_md_handler, engine="markdown-escaper", lossy=False
+    )
+
+    table[("pdf", "txt")] = ConverterSpec(
         _text_based("pdf", "txt"),
         engine="pypdf+pytesseract",
         lossy=True,
         warning=(
             "Text-only extraction drops images and formatting; "
-            "scanned PDFs fall back to English OCR."
+            "scanned PDFs fall back to OCR."
         ),
         modes=("standard", "ocr"),
-    ),
-    ("pdf", "pdf"): ConverterSpec(
-        _passthrough("pdf", MIME_PDF), engine="passthrough", lossy=False
-    ),
-    ("docx", "txt"): ConverterSpec(
+    )
+    table[("pdf", "pdf")] = ConverterSpec(
+        _pdf_to_pdf_handler,
+        engine="passthrough+pytesseract",
+        lossy=False,
+        warning="Use Force OCR mode to convert a scanned PDF into a searchable PDF.",
+        modes=("standard", "ocr"),
+    )
+
+    table[("docx", "txt")] = ConverterSpec(
         _text_based("docx", "txt"),
         engine="python-docx",
         lossy=True,
         warning=_TEXT_ONLY_WARNING,
-    ),
-    ("docx", "docx"): ConverterSpec(
+    )
+    table[("docx", "docx")] = ConverterSpec(
         _passthrough("docx", MIME_DOCX), engine="passthrough", lossy=False
-    ),
-    ("docx", "pptx"): ConverterSpec(
+    )
+    table[("docx", "pptx")] = ConverterSpec(
         _text_based("docx", "pptx"),
         engine="python-docx+python-pptx",
         lossy=True,
         warning=_TEXT_ONLY_WARNING,
-    ),
-    ("pptx", "txt"): ConverterSpec(
+    )
+    table[("docx", "md")] = ConverterSpec(
+        _docx_to_md_handler,
+        engine="python-docx+markdown",
+        lossy=True,
+        warning="Preserves headings, emphasis, lists, and tables; images are dropped.",
+    )
+
+    table[("pptx", "txt")] = ConverterSpec(
         _text_based("pptx", "txt"),
         engine="python-pptx",
         lossy=True,
         warning=_TEXT_ONLY_WARNING,
-    ),
-    ("pptx", "docx"): ConverterSpec(
+    )
+    table[("pptx", "docx")] = ConverterSpec(
         _text_based("pptx", "docx"),
         engine="python-pptx+python-docx",
         lossy=True,
         warning=_TEXT_ONLY_WARNING,
-    ),
-    ("pptx", "pptx"): ConverterSpec(
+    )
+    table[("pptx", "pptx")] = ConverterSpec(
         _passthrough("pptx", MIME_PPTX), engine="passthrough", lossy=False
-    ),
-}
+    )
 
+    # Markdown & Safe Offline HTML
+    table[("md", "md")] = ConverterSpec(
+        _passthrough("md", MIME_MD), engine="passthrough", lossy=False
+    )
+    table[("md", "html")] = ConverterSpec(
+        _md_to_html_handler, engine="markdown-it-py", lossy=False
+    )
+    table[("md", "pdf")] = ConverterSpec(
+        _md_to_pdf_handler, engine="markdown-it-py+reportlab", lossy=False
+    )
+    table[("md", "docx")] = ConverterSpec(
+        _md_to_docx_handler, engine="markdown-it-py+python-docx", lossy=False
+    )
+    table[("md", "txt")] = ConverterSpec(
+        _text_based("md", "txt"), engine="passthrough", lossy=False
+    )
+    table[("html", "html")] = ConverterSpec(
+        _passthrough("html", MIME_HTML), engine="passthrough", lossy=False
+    )
+    table[("html", "pdf")] = ConverterSpec(
+        _html_to_pdf_handler,
+        engine="html.parser+reportlab",
+        lossy=True,
+        warning=_HTML_OFFLINE_WARNING,
+    )
+
+    # Spreadsheets (XLSX <-> CSV <-> JSON, XLSX/CSV -> PDF)
+    table[("xlsx", "xlsx")] = ConverterSpec(
+        _passthrough("xlsx", MIME_XLSX), engine="passthrough", lossy=False
+    )
+    table[("xlsx", "csv")] = ConverterSpec(
+        _xlsx_to_csv_handler,
+        engine="openpyxl+csv",
+        lossy=True,
+        warning=(
+            "Exports values (or formula text with formula_mode=formulas); "
+            "multi-sheet workbooks return a ZIP of CSV files."
+        ),
+    )
+    table[("xlsx", "json")] = ConverterSpec(
+        _xlsx_to_json_handler,
+        engine="openpyxl+json",
+        lossy=True,
+        warning="Exports tabular worksheet rows as JSON; formatting is dropped.",
+    )
+    table[("xlsx", "pdf")] = ConverterSpec(
+        _xlsx_to_pdf_handler,
+        engine="openpyxl+reportlab",
+        lossy=True,
+        warning="Large sheets are bounded to 2,000 rows and 20 columns per sheet in PDF.",
+    )
+    table[("csv", "csv")] = ConverterSpec(
+        _passthrough("csv", MIME_CSV), engine="passthrough", lossy=False
+    )
+    table[("csv", "xlsx")] = ConverterSpec(
+        _csv_to_xlsx_handler, engine="csv+openpyxl", lossy=False
+    )
+    table[("csv", "pdf")] = ConverterSpec(
+        _csv_to_pdf_handler,
+        engine="csv+reportlab",
+        lossy=True,
+        warning="Large CSV files are bounded to 2,000 rows and 20 columns in PDF.",
+    )
+    table[("json", "json")] = ConverterSpec(
+        _passthrough("json", MIME_JSON), engine="passthrough", lossy=False
+    )
+    table[("json", "xlsx")] = ConverterSpec(
+        _json_to_xlsx_handler,
+        engine="json+openpyxl",
+        lossy=False,
+        warning="Supports JSON arrays of objects, row arrays, or {sheetName: [...]} objects.",
+    )
+
+    return table
+
+
+DISPATCH_TABLE: dict[tuple[str, str], ConverterSpec] = _build_dispatch_table()
 CONVERTER_REGISTRY = DISPATCH_TABLE
 
 
@@ -371,6 +611,11 @@ def convert_file(
     quality: int | None = None,
     ocr_lang: str = "eng",
     max_dim: int | None = None,
+    ocr_preprocess: bool = False,
+    ocr_auto_orient_flag: bool = False,
+    sheet: str | None = None,
+    delimiter: str | None = None,
+    formula_mode: str = "values",
 ) -> tuple[bytes, str, str]:
     """Convert a single validated file using the registered dispatch table."""
     spec = DISPATCH_TABLE.get((source, target))
@@ -381,6 +626,11 @@ def convert_file(
         image_quality(quality),
         ocr_language(ocr_lang),
         image_max_dim(max_dim),
+        ocr_preprocessing(ocr_preprocess),
+        ocr_auto_orient(ocr_auto_orient_flag),
+        spreadsheet_options(
+            sheet=sheet, delimiter=delimiter, formula_mode=formula_mode
+        ),
     ):
         return spec.run(file_bytes, base_name, target)
 
@@ -393,6 +643,11 @@ def merge_files(
     quality: int | None = None,
     ocr_lang: str = "eng",
     max_dim: int | None = None,
+    ocr_preprocess: bool = False,
+    ocr_auto_orient_flag: bool = False,
+    sheet: str | None = None,
+    delimiter: str | None = None,
+    formula_mode: str = "values",
 ) -> tuple[bytes, str, str]:
     """Merge multiple validated files (even across formats) into one output."""
     with (
@@ -400,6 +655,11 @@ def merge_files(
         image_quality(quality),
         ocr_language(ocr_lang),
         image_max_dim(max_dim),
+        ocr_preprocessing(ocr_preprocess),
+        ocr_auto_orient(ocr_auto_orient_flag),
+        spreadsheet_options(
+            sheet=sheet, delimiter=delimiter, formula_mode=formula_mode
+        ),
     ):
         return _merge_files_impl(items, target)
 
@@ -431,7 +691,7 @@ def _merge_files_impl(
             return text_to_docx(combined), "merged.docx", MIME_DOCX
         return text_to_pptx(combined), "merged.pptx", MIME_PPTX
 
-    if target in ("png", "jpeg"):
+    if target in get_available_image_formats():
         render_scale = effective_render_scale(settings.pdf_render_scale)
 
         def _merged_image_stream() -> Iterator[Image.Image]:
@@ -440,7 +700,7 @@ def _merge_files_impl(
                 check_deadline(
                     "Merge exceeded time budget. Try fewer or smaller files."
                 )
-                if source in ("png", "jpeg"):
+                if source in RASTER_IMAGE_FORMATS:
                     yielded += 1
                     if yielded > settings.max_pdf_pages:
                         raise ValidationError(
@@ -469,6 +729,8 @@ def _merge_files_impl(
 
 def get_formats_payload() -> dict[str, Any]:
     """Build the public /formats payload describing routes, metadata, and limits."""
+    from converters.ocr import get_installed_ocr_languages
+
     return {
         "formats": list(settings.supported_formats),
         "matrix": [
@@ -486,6 +748,7 @@ def get_formats_payload() -> dict[str, Any]:
         "image_quality": get_image_quality_payload(),
         "image_max_dim": get_image_max_dim_payload(),
         "ocr_languages": get_ocr_languages_payload(),
+        "ocr_installed_languages": list(get_installed_ocr_languages()),
         "merge_warnings": dict(MERGE_WARNINGS),
         "limits": settings.public_limits(),
         "features": {
@@ -498,5 +761,14 @@ def get_formats_payload() -> dict[str, Any]:
             "image_resize": True,
             "pdf_rotate": True,
             "conversion_warnings": True,
+            "pdf_compress": True,
+            "pdf_split": True,
+            "pdf_organize": True,
+            "pdf_thumbnails": True,
+            "spreadsheets": True,
+            "markdown_html": True,
+            "modern_images": list(get_available_image_formats()),
+            "searchable_pdf_ocr": True,
+            "ocr_preprocess": True,
         },
     }

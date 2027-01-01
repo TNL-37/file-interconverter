@@ -76,6 +76,11 @@ def execute_single_conversion(
             quality=options.quality,
             ocr_lang=options.ocr_lang,
             max_dim=options.max_dim,
+            ocr_preprocess=options.ocr_preprocess,
+            ocr_auto_orient_flag=options.ocr_auto_orient,
+            sheet=options.sheet_name,
+            delimiter=options.csv_delimiter,
+            formula_mode=options.formula_mode,
         )
     data = apply_pdf_postprocess(
         data,
@@ -118,6 +123,11 @@ def execute_merge_conversion(
                 quality=options.quality,
                 ocr_lang=options.ocr_lang,
                 max_dim=options.max_dim,
+                ocr_preprocess=options.ocr_preprocess,
+                ocr_auto_orient_flag=options.ocr_auto_orient,
+                sheet=options.sheet_name,
+                delimiter=options.csv_delimiter,
+                formula_mode=options.formula_mode,
             )
     data = apply_pdf_postprocess(
         data,

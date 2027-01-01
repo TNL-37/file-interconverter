@@ -36,6 +36,7 @@ def test_app_py_stays_slim_and_registers_expected_blueprints():
         "convert",
         "batch",
         "merge",
+        "pdf_tools",
     }
     rules = {
         (
@@ -54,6 +55,11 @@ def test_app_py_stays_slim_and_registers_expected_blueprints():
         ("/convert", ("POST",)),
         ("/convert-batch", ("POST",)),
         ("/merge", ("POST",)),
+        ("/pdf/compress", ("POST",)),
+        ("/pdf/split", ("POST",)),
+        ("/pdf/info", ("POST",)),
+        ("/pdf/organize", ("POST",)),
+        ("/spreadsheet/sheets", ("POST",)),
     }
 
 
@@ -81,7 +87,11 @@ def test_modules_import_without_circular_errors():
         "routes.formats",
         "routes.convert",
         "routes.batch",
+        "converters.ocr",
+        "converters.spreadsheet",
+        "converters.markup",
         "routes.merge",
+        "routes.pdf_tools",
         "app",
     ]
     for mod in modules:

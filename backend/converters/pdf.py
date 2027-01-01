@@ -23,11 +23,18 @@ from converters.office import (
     images_to_docx_iter,
     text_to_docx,
 )
+import base64
+import json
+import zipfile
 from converters.options import (
     add_conversion_warning,
     effective_render_scale,
     get_conversion_mode,
+    parse_page_range,
+    validate_compress_level,
+    validate_image_quality,
 )
+from utilities.filenames import RESERVED_ZIP_NAMES, unique_filename
 from validators import ValidationError
 
 MIME_PDF = "application/pdf"
@@ -271,6 +278,378 @@ def rotate_pdf_pages(pdf_bytes: bytes, degrees: int) -> bytes:
     for page in reader.pages:
         page.rotate(degrees)
         writer.add_page(page)
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+_COMPRESS_PRESETS: dict[str, tuple[int, int, int | None]] = {
+    # level -> (jpeg_quality, zlib_level, max_image_dim_or_None)
+    "low": (85, 6, None),
+    "balanced": (60, 9, 1600),
+    "high": (35, 9, 1200),
+}
+_ALLOWED_ORGANIZE_ROTATIONS: frozenset[int] = frozenset({0, 90, 180, 270})
+
+
+def compress_pdf(
+    pdf_bytes: bytes,
+    *,
+    level: str = "balanced",
+    image_quality: int | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    """Compress PDF streams and embedded images while preserving searchable text."""
+    validated_level = validate_compress_level(level)
+    preset_q, zlib_level, max_img_dim = _COMPRESS_PRESETS[validated_level]
+    effective_q = (
+        validate_image_quality(str(image_quality))
+        if image_quality is not None
+        else preset_q
+    )
+    assert effective_q is not None
+
+    original_size = len(pdf_bytes)
+    reader = PdfReader(BytesIO(pdf_bytes))
+    if len(reader.pages) > settings.max_pdf_pages:
+        raise ValidationError(
+            f"PDF exceeds the {settings.max_pdf_pages}-page limit.",
+            code="TOO_MANY_PAGES",
+        )
+
+    writer = PdfWriter()
+    writer.clone_document_from_reader(reader)
+    images_recompressed = 0
+
+    for page in writer.pages:
+        check_deadline("PDF compression timed out. Try a smaller file.")
+        try:
+            page_images = list(page.images)
+        except Exception:
+            page_images = []
+
+        for img_file in page_images:
+            try:
+                pil_img = img_file.image
+                if pil_img is None:
+                    continue
+                working = (
+                    pil_img.convert("RGB")
+                    if pil_img.mode not in ("RGB", "L")
+                    else pil_img.copy()
+                )
+                try:
+                    if max_img_dim is not None:
+                        w, h = working.size
+                        if max(w, h) > max_img_dim:
+                            working.thumbnail(
+                                (max_img_dim, max_img_dim),
+                                Image.Resampling.LANCZOS,
+                            )
+                    img_file.replace(working, quality=effective_q)
+                    images_recompressed += 1
+                finally:
+                    _safe_close(working)
+            except Exception:
+                continue
+
+        try:
+            page.compress_content_streams(level=zlib_level)
+        except Exception:
+            pass
+
+    try:
+        writer.compress_identical_objects(
+            remove_duplicates=True, remove_unreferenced=True
+        )
+    except Exception:
+        pass
+
+    out = BytesIO()
+    writer.write(out)
+    attempted_bytes = out.getvalue()
+    attempted_size = len(attempted_bytes)
+
+    if attempted_size >= original_size:
+        add_conversion_warning(
+            "PDF_COMPRESS_NO_REDUCTION",
+            f"Compression did not reduce size (attempted {attempted_size:,} bytes vs "
+            f"original {original_size:,} bytes); returned the original PDF.",
+            editable=True,
+            fallback_used=False,
+        )
+        return pdf_bytes, {
+            "level": validated_level,
+            "quality": effective_q,
+            "original_size": original_size,
+            "compressed_size": original_size,
+            "attempted_size": attempted_size,
+            "reduction_pct": 0.0,
+            "size_increased": True,
+            "images_recompressed": images_recompressed,
+            "page_count": len(reader.pages),
+        }
+
+    reduction_pct = round(
+        ((original_size - attempted_size) / max(1, original_size)) * 100.0, 2
+    )
+    return attempted_bytes, {
+        "level": validated_level,
+        "quality": effective_q,
+        "original_size": original_size,
+        "compressed_size": attempted_size,
+        "attempted_size": attempted_size,
+        "reduction_pct": reduction_pct,
+        "size_increased": False,
+        "images_recompressed": images_recompressed,
+        "page_count": len(reader.pages),
+    }
+
+
+def _format_page_label(pages_1based: list[int]) -> str:
+    if len(pages_1based) == 1:
+        return f"p{pages_1based[0]}"
+    if pages_1based == list(range(pages_1based[0], pages_1based[-1] + 1)):
+        return f"p{pages_1based[0]}-{pages_1based[-1]}"
+    return f"p{pages_1based[0]}_{pages_1based[-1]}_{len(pages_1based)}pg"
+
+
+def split_pdf(
+    pdf_bytes: bytes,
+    base_name: str,
+    *,
+    mode: str = "each",
+    page_range: str | None = None,
+    split_every: int | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    """Split a PDF into individual pages, custom ranges, or N-page chunks inside a ZIP."""
+    reader = PdfReader(BytesIO(pdf_bytes))
+    total_pages = len(reader.pages)
+    if total_pages > settings.max_pdf_pages:
+        raise ValidationError(
+            f"PDF exceeds the {settings.max_pdf_pages}-page limit.",
+            code="TOO_MANY_PAGES",
+        )
+    if total_pages == 0:
+        raise ValidationError("PDF contains no pages.", code="CONTENT_MISMATCH")
+
+    norm_mode = (mode or "each").strip().lower()
+    groups: list[list[int]] = []
+
+    if norm_mode == "each":
+        groups = [[idx] for idx in range(total_pages)]
+    elif norm_mode == "every_n":
+        if (
+            split_every is None
+            or split_every < 1
+            or split_every > settings.max_pdf_pages
+        ):
+            raise ValidationError(
+                f"split_every must be an integer between 1 and {settings.max_pdf_pages}.",
+                code="VALIDATION_ERROR",
+            )
+        groups = [
+            list(range(start, min(total_pages, start + split_every)))
+            for start in range(0, total_pages, split_every)
+        ]
+    elif norm_mode == "range":
+        if not page_range or not page_range.strip():
+            raise ValidationError(
+                "Provide page ranges like '1-2; 3-4; 5' or '1-3, 5' when splitting by range.",
+                code="VALIDATION_ERROR",
+            )
+        raw_groups = [g.strip() for g in page_range.split(";") if g.strip()]
+        if not raw_groups:
+            raise ValidationError(
+                "No valid page range groups provided.",
+                code="VALIDATION_ERROR",
+            )
+        if len(raw_groups) > settings.max_pdf_pages:
+            raise ValidationError(
+                f"Too many split range groups (max {settings.max_pdf_pages}).",
+                code="VALIDATION_ERROR",
+            )
+        for rg in raw_groups:
+            parsed = parse_page_range(rg, total_pages)
+            if not parsed:
+                raise ValidationError(
+                    "Empty page range group provided.",
+                    code="VALIDATION_ERROR",
+                )
+            groups.append(parsed)
+    else:
+        raise ValidationError(
+            "Unsupported split mode. Allowed values: each, range, every_n.",
+            code="VALIDATION_ERROR",
+        )
+
+    used_names: set[str] = {name.casefold() for name in RESERVED_ZIP_NAMES}
+    parts_manifest: list[dict[str, Any]] = []
+
+    spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+    try:
+        with zipfile.ZipFile(spool, "w", zipfile.ZIP_DEFLATED) as zf:
+            for part_idx, zero_indices in enumerate(groups, 1):
+                check_deadline("PDF split timed out.")
+                writer = PdfWriter()
+                for page_idx in zero_indices:
+                    writer.add_page(reader.pages[page_idx])
+                part_buf = BytesIO()
+                writer.write(part_buf)
+                part_bytes = part_buf.getvalue()
+
+                pages_1based = [i + 1 for i in zero_indices]
+                label = _format_page_label(pages_1based)
+                candidate = (
+                    f"{base_name}_page_{pages_1based[0]:02d}.pdf"
+                    if norm_mode == "each"
+                    else f"{base_name}_part_{part_idx:02d}_{label}.pdf"
+                )
+                entry_name = unique_filename(
+                    candidate,
+                    used_names,
+                    fallback=f"part_{part_idx}.pdf",
+                    reserved=RESERVED_ZIP_NAMES,
+                    allow_unicode=True,
+                )
+                zf.writestr(entry_name, part_bytes)
+                parts_manifest.append(
+                    {
+                        "part": part_idx,
+                        "filename": entry_name,
+                        "pages": pages_1based,
+                        "page_count": len(pages_1based),
+                        "size_bytes": len(part_bytes),
+                    }
+                )
+
+            manifest = {
+                "mode": norm_mode,
+                "total_source_pages": total_pages,
+                "part_count": len(parts_manifest),
+                "parts": parts_manifest,
+            }
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
+
+        spool.seek(0)
+        return spool.read(), manifest
+    finally:
+        spool.close()
+
+
+def inspect_pdf_pages(
+    pdf_bytes: bytes,
+    *,
+    include_thumbnails: bool = True,
+    thumb_scale: float = 0.25,
+) -> dict[str, Any]:
+    """Return PDF page metadata and bounded PNG data-URI thumbnails for previews."""
+    safe_scale = max(0.1, min(0.5, float(thumb_scale)))
+    reader = PdfReader(BytesIO(pdf_bytes))
+    page_count = len(reader.pages)
+    if page_count > settings.max_pdf_pages:
+        raise ValidationError(
+            f"PDF exceeds the {settings.max_pdf_pages}-page limit.",
+            code="TOO_MANY_PAGES",
+        )
+
+    pages_info: list[dict[str, Any]] = []
+    for idx, page in enumerate(reader.pages, 1):
+        box = page.mediabox
+        pages_info.append(
+            {
+                "page": idx,
+                "width": round(float(box.width), 1),
+                "height": round(float(box.height), 1),
+                "rotation": int(page.get("/Rotate", 0) or 0) % 360,
+                "thumbnail": None,
+            }
+        )
+
+    if include_thumbnails and page_count > 0:
+        for idx, thumb_img in enumerate(iter_pdf_pages(pdf_bytes, scale=safe_scale)):
+            try:
+                thumb_img.thumbnail((220, 280), Image.Resampling.LANCZOS)
+                buf = BytesIO()
+                thumb_img.save(buf, format="PNG", optimize=True)
+                encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+                pages_info[idx]["thumbnail"] = f"data:image/png;base64,{encoded}"
+            finally:
+                _safe_close(thumb_img)
+
+    return {
+        "page_count": page_count,
+        "pages": pages_info,
+    }
+
+
+def organize_pdf(
+    pdf_bytes: bytes,
+    operations: list[dict[str, Any]],
+) -> bytes:
+    """Reorder, rotate, remove, or duplicate PDF pages without mutating input bytes."""
+    if not isinstance(operations, list) or not operations:
+        raise ValidationError(
+            "Provide a non-empty list of page operations.",
+            code="VALIDATION_ERROR",
+        )
+    if len(operations) > settings.max_pdf_pages:
+        raise ValidationError(
+            f"Organized PDF exceeds the {settings.max_pdf_pages}-page limit.",
+            code="TOO_MANY_PAGES",
+        )
+
+    base_reader = PdfReader(BytesIO(pdf_bytes))
+    total_pages = len(base_reader.pages)
+    if total_pages > settings.max_pdf_pages:
+        raise ValidationError(
+            f"PDF exceeds the {settings.max_pdf_pages}-page limit.",
+            code="TOO_MANY_PAGES",
+        )
+
+    writer = PdfWriter()
+    used_indices: set[int] = set()
+    for op in operations:
+        if not isinstance(op, dict):
+            raise ValidationError(
+                "Each page operation must be a JSON object with 'page' and optional 'rotate'.",
+                code="VALIDATION_ERROR",
+            )
+        raw_page = op.get("page")
+        if not isinstance(raw_page, int) or isinstance(raw_page, bool):
+            raise ValidationError(
+                "Operation 'page' must be a 1-based integer.",
+                code="VALIDATION_ERROR",
+            )
+        if raw_page < 1 or raw_page > total_pages:
+            raise ValidationError(
+                f"Page number {raw_page} is out of range (1..{total_pages}).",
+                code="VALIDATION_ERROR",
+            )
+        raw_rotate = op.get("rotate", 0)
+        if not isinstance(raw_rotate, int) or isinstance(raw_rotate, bool):
+            raise ValidationError(
+                "Operation 'rotate' must be 0, 90, 180, or 270.",
+                code="VALIDATION_ERROR",
+            )
+        if raw_rotate not in _ALLOWED_ORGANIZE_ROTATIONS:
+            raise ValidationError(
+                "Operation 'rotate' must be 0, 90, 180, or 270.",
+                code="VALIDATION_ERROR",
+            )
+
+        idx = raw_page - 1
+        # Use a fresh reader when duplicating an already-added page so independent
+        # rotations on duplicated copies never mutate each other.
+        if idx in used_indices:
+            dup_reader = PdfReader(BytesIO(pdf_bytes))
+            page_obj = dup_reader.pages[idx]
+        else:
+            used_indices.add(idx)
+            page_obj = base_reader.pages[idx]
+        if raw_rotate:
+            page_obj.rotate(raw_rotate)
+        writer.add_page(page_obj)
+
     out = BytesIO()
     writer.write(out)
     return out.getvalue()

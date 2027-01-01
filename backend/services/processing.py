@@ -19,6 +19,8 @@ from converters import (
     validate_page_range_syntax,
     validate_pdf_rotation,
 )
+from converters.options import validate_formula_mode, validate_sheet_name
+from converters.spreadsheet import validate_csv_delimiter
 from converters.pdf import rotate_pdf_pages, strip_pdf_metadata
 from extensions import record_input_size, set_log_ctx
 from utilities.filenames import sanitize_download_filename
@@ -38,6 +40,11 @@ class ConversionOptions:
     custom_output: str | None = None
     page_range: str | None = None
     pdf_password: str | None = None
+    ocr_preprocess: bool = False
+    ocr_auto_orient: bool = False
+    sheet_name: str | None = None
+    csv_delimiter: str | None = None
+    formula_mode: str = "values"
 
     def log_fields(self) -> dict[str, Any]:
         """Return privacy-safe option fields suitable for structured JSON logs."""
@@ -82,6 +89,11 @@ def parse_conversion_options(
             code="VALIDATION_ERROR",
         )
     pdf_password = form.get("password") or None
+    ocr_preprocess = parse_bool_flag(form.get("ocr_preprocess"))
+    ocr_auto_orient = parse_bool_flag(form.get("ocr_auto_orient"))
+    sheet_name = validate_sheet_name(form.get("sheet"))
+    csv_delimiter = validate_csv_delimiter(form.get("delimiter"))
+    formula_mode = validate_formula_mode(form.get("formula_mode"))
 
     opts = ConversionOptions(
         mode=mode,
@@ -93,6 +105,11 @@ def parse_conversion_options(
         custom_output=custom_output,
         page_range=page_range,
         pdf_password=pdf_password,
+        ocr_preprocess=ocr_preprocess,
+        ocr_auto_orient=ocr_auto_orient,
+        sheet_name=sheet_name,
+        csv_delimiter=csv_delimiter,
+        formula_mode=formula_mode,
     )
     if record_log_ctx:
         set_log_ctx(**opts.log_fields())

@@ -114,7 +114,7 @@ def test_live_health_and_formats():
     f_status, _, f_raw = _request("GET", f"{base_url}/formats")
     assert f_status == 200
     payload = json.loads(f_raw.decode("utf-8"))
-    assert len(payload["matrix"]) == 36
+    assert len(payload["matrix"]) >= 36
     assert [m["id"] for m in payload["modes"]] == [
         "standard",
         "ocr",

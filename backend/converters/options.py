@@ -446,3 +446,119 @@ def get_conversion_warnings() -> list[dict[str, Any]]:
 def has_active_warnings_context() -> bool:
     """Return True when a conversion warning collector is already bound."""
     return _active_warnings.get() is not None
+
+
+ALLOWED_FORMULA_MODES: frozenset[str] = frozenset({"values", "formulas"})
+ALLOWED_COMPRESS_LEVELS: frozenset[str] = frozenset({"low", "balanced", "high"})
+
+_active_ocr_preprocess: ContextVar[bool] = ContextVar(
+    "active_ocr_preprocess", default=False
+)
+_active_ocr_auto_orient: ContextVar[bool] = ContextVar(
+    "active_ocr_auto_orient", default=False
+)
+_active_sheet_name: ContextVar[str | None] = ContextVar(
+    "active_sheet_name", default=None
+)
+_active_csv_delimiter: ContextVar[str | None] = ContextVar(
+    "active_csv_delimiter", default=None
+)
+_active_formula_mode: ContextVar[str] = ContextVar(
+    "active_formula_mode", default="values"
+)
+
+
+def validate_formula_mode(raw: str | None) -> str:
+    """Validate optional XLSX formula handling mode ('values' or 'formulas')."""
+    if raw is None or not raw.strip():
+        return "values"
+    cleaned = raw.strip().lower()
+    if cleaned not in ALLOWED_FORMULA_MODES:
+        raise ValidationError(
+            "Unsupported formula_mode. Allowed values: values, formulas.",
+            code="VALIDATION_ERROR",
+        )
+    return cleaned
+
+
+def validate_compress_level(raw: str | None) -> str:
+    """Validate optional PDF compression preset ('low', 'balanced', 'high')."""
+    if raw is None or not raw.strip():
+        return "balanced"
+    cleaned = raw.strip().lower()
+    if cleaned not in ALLOWED_COMPRESS_LEVELS:
+        raise ValidationError(
+            "Unsupported compression level. Allowed values: low, balanced, high.",
+            code="VALIDATION_ERROR",
+        )
+    return cleaned
+
+
+def validate_sheet_name(raw: str | None) -> str | None:
+    """Validate optional worksheet selector string."""
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    if len(cleaned) > 64:
+        raise ValidationError(
+            "Worksheet selector exceeds maximum length (64 chars).",
+            code="VALIDATION_ERROR",
+        )
+    return cleaned
+
+
+@contextmanager
+def ocr_preprocessing(enabled: bool) -> Iterator[bool]:
+    token = _active_ocr_preprocess.set(bool(enabled))
+    try:
+        yield bool(enabled)
+    finally:
+        _active_ocr_preprocess.reset(token)
+
+
+def get_ocr_preprocess() -> bool:
+    return _active_ocr_preprocess.get()
+
+
+@contextmanager
+def ocr_auto_orient(enabled: bool) -> Iterator[bool]:
+    token = _active_ocr_auto_orient.set(bool(enabled))
+    try:
+        yield bool(enabled)
+    finally:
+        _active_ocr_auto_orient.reset(token)
+
+
+def get_ocr_auto_orient() -> bool:
+    return _active_ocr_auto_orient.get()
+
+
+@contextmanager
+def spreadsheet_options(
+    *,
+    sheet: str | None = None,
+    delimiter: str | None = None,
+    formula_mode: str = "values",
+) -> Iterator[None]:
+    """Bind worksheet, CSV delimiter, and formula mode to the active context."""
+    t_sheet = _active_sheet_name.set(validate_sheet_name(sheet))
+    t_delim = _active_csv_delimiter.set(delimiter)
+    t_formula = _active_formula_mode.set(validate_formula_mode(formula_mode))
+    try:
+        yield
+    finally:
+        _active_formula_mode.reset(t_formula)
+        _active_csv_delimiter.reset(t_delim)
+        _active_sheet_name.reset(t_sheet)
+
+
+def get_sheet_name() -> str | None:
+    return _active_sheet_name.get()
+
+
+def get_csv_delimiter() -> str | None:
+    return _active_csv_delimiter.get()
+
+
+def get_formula_mode() -> str:
+    return _active_formula_mode.get()
