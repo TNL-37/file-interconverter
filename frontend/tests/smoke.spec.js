@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import zlib from "node:zlib";
+import { PDFDocument } from "pdf-lib";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -808,4 +810,157 @@ test("surfaces PDF fallback warning header and batch manifest warnings", async (
   await expect(page.locator("#manifestSummary")).toContainText("1 warning");
   await expect(page.locator("#manifestItems")).toContainText("FALLBACK");
   await expect(page.locator("#manifestItems")).toContainText("Not editable text");
+});
+
+test("local browser processing converts PNG to JPEG/WebP, merges, splits, and rotates PDFs with zero uploads", async ({
+  page,
+}) => {
+  await mockBaseEndpoints(page);
+  const uploadHits = [];
+  const cspViolations = [];
+  page.on("securitypolicyviolation", (e) => cspViolations.push(e));
+  page.on("request", (req) => {
+    const url = req.url();
+    if (req.method() === "POST" && /\/(convert|convert-batch|merge|pdf\/|jobs\/)/.test(url)) {
+      uploadHits.push(url);
+    }
+  });
+
+  // Synthesize a genuine 120x80 RGBA PNG (via node:zlib) and 2 valid PDFs locally in Node
+  const makeValidPng = (width, height) => {
+    const crc32 = (buf) => {
+      let crc = 0xffffffff;
+      for (let i = 0; i < buf.length; i += 1) {
+        crc ^= buf[i];
+        for (let b = 0; b < 8; b += 1) {
+          crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+        }
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      const t = Buffer.from(type, "ascii");
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+      return Buffer.concat([len, t, data, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 6; // RGBA
+    const rowLen = 1 + width * 4;
+    const raw = Buffer.alloc(rowLen * height);
+    for (let y = 0; y < height; y += 1) {
+      const rowOff = y * rowLen;
+      raw[rowOff] = 0; // filter: None
+      for (let x = 0; x < width; x += 1) {
+        const px = rowOff + 1 + x * 4;
+        raw[px] = 30;
+        raw[px + 1] = 140;
+        raw[px + 2] = 220;
+        raw[px + 3] = 180;
+      }
+    }
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", ihdr),
+      chunk("IDAT", zlib.deflateSync(raw)),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+  };
+  const tinyPng = makeValidPng(120, 80);
+  const makePdf = async (pages) => {
+    const doc = await PDFDocument.create();
+    for (let i = 0; i < pages; i += 1) doc.addPage([200, 200]);
+    return Buffer.from(await doc.save());
+  };
+  const pdf1 = await makePdf(1);
+  const pdf2 = await makePdf(2);
+
+  await page.goto("/");
+  await expect(page.locator("#healthText")).toHaveText("Ready", { timeout: 10000 });
+
+  // Switch to Local (Browser) mode
+  await page.locator("#procLocalBtn").click();
+  await expect(page.locator("#localBadge")).toBeVisible();
+  await expect(page.locator("#localBadge")).toContainText("No upload");
+
+  // 1. PNG -> JPEG local conversion with resize
+  const dl1 = page.waitForEvent("download");
+  await page.locator('#targetFormatPills .pill-btn[data-target="jpeg"]').click();
+  await page.locator("#fileInput").setInputFiles({
+    name: "pixel.png",
+    mimeType: "image/png",
+    buffer: tinyPng,
+  });
+  await page.locator("#convertBtn").click();
+  const d1 = await dl1;
+  expect(d1.suggestedFilename()).toBe("pixel.jpeg");
+  await expect(page.locator("#status")).toContainText("Done locally");
+  await expect(page.locator("#recentList")).toContainText("Local");
+
+  // 1b. PNG -> WebP local conversion with resize (120x80 -> 100x67)
+  await page.locator('#targetFormatPills .pill-btn[data-target="webp"]').click();
+  await page.locator("#maxDimInput").fill("100");
+  const dlWebp = page.waitForEvent("download");
+  await page.locator("#convertBtn").click();
+  const dWebp = await dlWebp;
+  expect(dWebp.suggestedFilename()).toBe("pixel.webp");
+  await expect(page.locator("#status")).toContainText("100x67 px");
+
+  // 2. Local PDF merge (2 PDFs -> 3 pages)
+  await page.locator("#clearQueueBtn").click();
+  await page.locator('.nav-tab[data-nav="merge"]').click();
+  await page.locator('#targetFormatPills .pill-btn[data-target="pdf"]').click();
+  await page.locator("#fileInput").setInputFiles([
+    { name: "one.pdf", mimeType: "application/pdf", buffer: pdf1 },
+    { name: "two.pdf", mimeType: "application/pdf", buffer: pdf2 },
+  ]);
+  await expect(page.locator("#fileList li")).toHaveCount(2);
+  const dlMerge = page.waitForEvent("download");
+  await page.locator("#convertBtn").click();
+  const dMerge = await dlMerge;
+  expect(dMerge.suggestedFilename()).toBe("merged.pdf");
+  await expect(page.locator("#status")).toContainText("3 pg");
+
+  // 3. Local PDF split (2-page PDF -> ZIP)
+  await page.locator('.nav-tab[data-nav="single"]').click();
+  await page.locator('#targetFormatPills .pill-btn[data-target="pdf"]').click();
+  await page.locator("#fileInput").setInputFiles({
+    name: "book.pdf",
+    mimeType: "application/pdf",
+    buffer: pdf2,
+  });
+  await expect(page.locator("#localSplitRow")).toBeVisible();
+  await page.locator("#localSplitToggle").check();
+  const dlSplit = page.waitForEvent("download");
+  await page.locator("#convertBtn").click();
+  const dSplit = await dlSplit;
+  expect(dSplit.suggestedFilename()).toBe("book_split.zip");
+
+  // 4. Local PDF rotate (90 degrees)
+  await page.locator("#localSplitToggle").uncheck();
+  await page.locator("#rotateSelect").selectOption("90");
+  const dlRot = page.waitForEvent("download");
+  await page.locator("#convertBtn").click();
+  const dRot = await dlRot;
+  expect(dRot.suggestedFilename()).toBe("book.pdf");
+
+  // 5. Unsupported local route prompts explicit confirmation before uploading
+  await page.locator('#targetFormatPills .pill-btn[data-target="docx"]').click();
+  await page.locator("#fileInput").setInputFiles({
+    name: "note.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("hello"),
+  });
+  await page.locator("#convertBtn").click();
+  await expect(page.locator("#localSwitchConfirm")).toBeVisible();
+  expect(uploadHits).toEqual([]);
+  await page.locator("#cancelSwitchServerBtn").click();
+  await expect(page.locator("#localSwitchConfirm")).toBeHidden();
+  expect(uploadHits).toEqual([]);
+  expect(cspViolations).toEqual([]);
 });

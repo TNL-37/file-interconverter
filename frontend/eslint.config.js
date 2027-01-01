@@ -3,7 +3,13 @@ import globals from "globals";
 
 export default [
   {
-    ignores: ["node_modules/**", "test-results/**", "playwright-report/**", "blob-report/**"],
+    ignores: [
+      "node_modules/**",
+      "vendor/**",
+      "test-results/**",
+      "playwright-report/**",
+      "blob-report/**",
+    ],
   },
   js.configs.recommended,
   {
@@ -26,6 +32,18 @@ export default [
       sourceType: "script",
       globals: {
         ...globals.browser,
+      },
+    },
+  },
+  {
+    files: ["workers/**/*.js"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: "script",
+      globals: {
+        ...globals.worker,
+        PDFLib: "readonly",
+        importScripts: "readonly",
       },
     },
   },

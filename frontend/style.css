@@ -1648,3 +1648,115 @@ html[data-theme="light"] .badge-warn {
 html[data-theme="light"] .manifest-warning {
   color: #92400e;
 }
+
+/* Phase 5: Local browser-side processing UI */
+.processing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.processing-toggle {
+  display: inline-flex;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  padding: 2px;
+  background: rgba(15, 23, 42, 0.35);
+}
+
+html[data-theme="light"] .processing-toggle {
+  background: rgba(241, 245, 249, 0.9);
+  border-color: rgba(100, 116, 139, 0.28);
+}
+
+.proc-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.proc-btn.active {
+  background: #4f46e5;
+  color: #ffffff;
+  opacity: 1;
+}
+
+.local-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+html[data-theme="light"] .local-badge {
+  color: #065f46;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(5, 150, 105, 0.4);
+}
+
+.local-cap-hint {
+  font-size: 0.74rem;
+  opacity: 0.78;
+}
+
+.local-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.local-confirm.hidden {
+  display: none;
+}
+
+.local-confirm-msg {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+.local-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 0.78rem;
+}
+
+.local-split-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.local-split-row.hidden,
+.local-split-opts.hidden {
+  display: none;
+}
+
+.local-split-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}

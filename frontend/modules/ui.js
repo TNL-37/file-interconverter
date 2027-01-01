@@ -6,7 +6,8 @@ export function getExt(name) {
       .split(".")
       .pop() || ""
   ).toLowerCase();
-  return ext === "jpg" ? "jpeg" : ext;
+  const aliases = { jpg: "jpeg", tif: "tiff", markdown: "md", htm: "html" };
+  return aliases[ext] || ext;
 }
 
 export function formatBytes(bytes) {
@@ -18,7 +19,25 @@ export function formatBytes(bytes) {
 }
 
 export function badgeClassForFormat(fmt) {
-  const known = ["pdf", "docx", "pptx", "png", "jpeg", "txt"];
+  const known = [
+    "pdf",
+    "docx",
+    "pptx",
+    "png",
+    "jpeg",
+    "webp",
+    "avif",
+    "bmp",
+    "tiff",
+    "heic",
+    "heif",
+    "txt",
+    "md",
+    "html",
+    "xlsx",
+    "csv",
+    "json",
+  ];
   return known.includes(fmt) ? `fmt-${fmt}` : "fmt-txt";
 }
 
@@ -191,9 +210,10 @@ export function renderHistoryItems(recentList, emptyState, clearBtn, items) {
     const title = document.createElement("strong");
     title.textContent = item.filename;
     const sub = document.createElement("small");
+    const noteSuffix = item.note ? ` · ${item.note}` : "";
     sub.textContent = item.ok
-      ? `${formatBytes(item.size)} · ${item.time}`
-      : `${item.note} · ${item.time}`;
+      ? `${formatBytes(item.size)}${noteSuffix} · ${item.time}`
+      : `${item.note || "Failed"} · ${item.time}`;
     meta.appendChild(title);
     meta.appendChild(sub);
     li.appendChild(meta);

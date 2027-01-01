@@ -12,6 +12,12 @@ import {
   renderModeOptions,
   triggerBlobDownload,
 } from "./modules/ui.js";
+import {
+  assessLocalSupport,
+  detectLocalCapabilities,
+  revokeAllTrackedObjectUrls,
+  runLocalJob,
+} from "./modules/local-processor.js";
 import { extractManifestFromZip } from "./modules/zip.js";
 
 const APP_CONFIG = window.APP_CONFIG || {};
@@ -48,6 +54,8 @@ let activeJob = null;
 let recentHistory = [];
 let lastManifest = null;
 let nextFileId = 1;
+let processingTarget = "server";
+const localCaps = detectLocalCapabilities();
 
 // DOM references
 const navTabs = document.querySelectorAll(".nav-tab");
@@ -121,6 +129,20 @@ const manifestPanel = document.getElementById("manifestPanel");
 const manifestSummary = document.getElementById("manifestSummary");
 const manifestItems = document.getElementById("manifestItems");
 const downloadManifestBtn = document.getElementById("downloadManifestBtn");
+const procServerBtn = document.getElementById("procServerBtn");
+const procLocalBtn = document.getElementById("procLocalBtn");
+const localBadge = document.getElementById("localBadge");
+const localCapHint = document.getElementById("localCapHint");
+const localSwitchConfirm = document.getElementById("localSwitchConfirm");
+const localSwitchMsg = document.getElementById("localSwitchMsg");
+const confirmSwitchServerBtn = document.getElementById("confirmSwitchServerBtn");
+const cancelSwitchServerBtn = document.getElementById("cancelSwitchServerBtn");
+const localSplitRow = document.getElementById("localSplitRow");
+const localSplitToggle = document.getElementById("localSplitToggle");
+const localSplitOptions = document.getElementById("localSplitOptions");
+const localSplitMode = document.getElementById("localSplitMode");
+const localSplitRange = document.getElementById("localSplitRange");
+const localSplitEvery = document.getElementById("localSplitEvery");
 
 function setStatus(message, type = "") {
   statusEl.textContent = message;
@@ -134,6 +156,182 @@ function setHealthState(state, label) {
 
 function hideRetry() {
   retryBtn.classList.add("hidden");
+}
+
+function hideLocalSwitchConfirm() {
+  if (localSwitchConfirm) localSwitchConfirm.classList.add("hidden");
+}
+
+function showLocalSwitchConfirm(reason) {
+  if (!localSwitchConfirm || !localSwitchMsg) return;
+  localSwitchMsg.textContent = `${reason} Switch to server processing (uploads your file to the API)?`;
+  localSwitchConfirm.classList.remove("hidden");
+}
+
+function syncProcessingTargetUi() {
+  const isLocal = processingTarget === "local";
+  if (procServerBtn) {
+    procServerBtn.classList.toggle("active", !isLocal);
+    procServerBtn.setAttribute("aria-pressed", String(!isLocal));
+  }
+  if (procLocalBtn) {
+    procLocalBtn.classList.toggle("active", isLocal);
+    procLocalBtn.setAttribute("aria-pressed", String(isLocal));
+  }
+  if (localBadge) localBadge.classList.toggle("hidden", !isLocal);
+  if (localCapHint) {
+    if (isLocal) {
+      const capsList = [
+        localCaps.webpEncode ? "WebP" : null,
+        localCaps.worker ? "Worker" : "MainThread",
+        localCaps.pdfLocal ? "PDF-lib" : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      localCapHint.textContent = `PNG/JPEG/WebP · PDF merge/split/rotate (${capsList})`;
+      localCapHint.classList.remove("hidden");
+    } else {
+      localCapHint.classList.add("hidden");
+    }
+  }
+  if (!isLocal) {
+    hideLocalSwitchConfirm();
+  }
+  syncLocalSplitRow();
+}
+
+function syncLocalSplitRow() {
+  if (!localSplitRow) return;
+  const canSplit =
+    processingTarget === "local" &&
+    mode === "single" &&
+    selectedFiles.length === 1 &&
+    getExt(selectedFiles[0].file.name) === "pdf" &&
+    targetFormat === "pdf";
+  localSplitRow.classList.toggle("hidden", !canSplit);
+  if (!canSplit && localSplitToggle) {
+    localSplitToggle.checked = false;
+  }
+  const showOpts = canSplit && Boolean(localSplitToggle?.checked);
+  if (localSplitOptions) localSplitOptions.classList.toggle("hidden", !showOpts);
+  const sMode = localSplitMode ? localSplitMode.value : "each";
+  if (localSplitRange) localSplitRange.classList.toggle("hidden", !showOpts || sMode !== "range");
+  if (localSplitEvery) localSplitEvery.classList.toggle("hidden", !showOpts || sMode !== "every_n");
+}
+
+function setProcessingTarget(next) {
+  processingTarget = next === "local" ? "local" : "server";
+  hideLocalSwitchConfirm();
+  syncProcessingTargetUi();
+  renderFiles();
+}
+
+async function runLocalConversion() {
+  const effectiveMode =
+    mode === "single" && localSplitToggle?.checked && targetFormat === "pdf" ? "split" : mode;
+  const assessment = assessLocalSupport({
+    files: selectedFiles.map((item) => item.file),
+    mode: effectiveMode,
+    targetFormat,
+    rotate: Number(rotateSelect.value || 0),
+    capabilities: localCaps,
+  });
+
+  if (!assessment.supported) {
+    showLocalSwitchConfirm(assessment.reason);
+    setStatus("Local mode cannot handle this conversion. Confirm to switch to server.", "error");
+    return;
+  }
+
+  hideLocalSwitchConfirm();
+  hideRetry();
+  clearRuntimeWarnings();
+
+  selectedFiles.forEach((item) => {
+    item.progress = 0;
+    item.state = "converting";
+    item.statusText = "Preparing locally…";
+  });
+  cancelBtn.classList.remove("hidden");
+  setStatus("Processing locally in your browser — no files are uploaded.");
+
+  const job = runLocalJob({
+    task: assessment.task,
+    files: selectedFiles.map((item) => item.file),
+    targetFormat,
+    quality: Number(imageQualityInput.value || qualityBounds.default),
+    maxDim: maxDimInput.value.trim() ? Number(maxDimInput.value.trim()) : null,
+    rotate: Number(rotateSelect.value || 0),
+    outputName: outputNameInput.value.trim(),
+    splitMode: localSplitMode ? localSplitMode.value : "each",
+    pageRange: localSplitRange ? localSplitRange.value.trim() : "",
+    splitEvery: localSplitEvery ? Number(localSplitEvery.value || 1) : 1,
+    onStage: (stage, message) => {
+      selectedFiles.forEach((item) => {
+        item.progress = 0;
+        item.state = "converting";
+        item.statusText = message || `${stage}…`;
+      });
+      setStatus(`${message} (On-device · no upload)`);
+      renderFiles();
+    },
+  });
+
+  activeJob = job;
+  renderFiles();
+  const res = await job.promise;
+  activeJob = null;
+  cancelBtn.classList.add("hidden");
+
+  if (res.cancelled) {
+    selectedFiles.forEach((item) => {
+      item.progress = 0;
+      item.state = "ready";
+      item.statusText = "Cancelled";
+    });
+    setStatus("Local conversion cancelled.", "error");
+    renderFiles();
+    return;
+  }
+
+  if (!res.ok) {
+    selectedFiles.forEach((item) => {
+      item.progress = 0;
+      item.state = "error";
+      item.statusText = "Local error";
+    });
+    setStatus(res.errorMessage || "Local processing failed.", "error");
+    renderFiles();
+    return;
+  }
+
+  if (res.manifest) {
+    lastManifest = res.manifest;
+    if (Array.isArray(res.manifest.items)) {
+      renderManifestView(manifestPanel, manifestSummary, manifestItems, res.manifest);
+    }
+  }
+  const warns = Array.isArray(res.warnings) ? res.warnings : [];
+  if (warns.length > 0) {
+    showRuntimeWarnings(warns, { fallback: false });
+  }
+
+  selectedFiles.forEach((item) => {
+    item.progress = 100;
+    item.state = "done";
+    item.statusText = "Done locally";
+  });
+  triggerBlobDownload(res.blob, res.filename);
+  const outFmt = res.filename.toLowerCase().endsWith(".zip") ? "zip" : targetFormat;
+  recordHistory(res.filename, res.blob, outFmt, true, "Local · On-device");
+  const sizeNote = `${formatBytes(res.blob.size)}`;
+  const dimNote = res.meta?.width ? ` · ${res.meta.width}x${res.meta.height} px` : "";
+  const pageNote = res.meta?.pageCount ? ` · ${res.meta.pageCount} pg` : "";
+  setStatus(
+    `Done locally! Downloaded ${res.filename} (${sizeNote}${dimNote}${pageNote}). No upload.`,
+    "success"
+  );
+  renderFiles();
 }
 
 function getRuntimeWarningsEl() {
@@ -300,7 +498,7 @@ function syncB8B9Rows() {
   if (!showStrip) {
     rotateSelect.value = "";
   }
-  const showMaxDim = targetFormat === "png" || targetFormat === "jpeg";
+  const showMaxDim = ["png", "jpeg", "webp"].includes(targetFormat);
   maxDimRow.classList.toggle("hidden", !showMaxDim);
   if (!showMaxDim) {
     maxDimInput.value = "";
@@ -312,7 +510,7 @@ function syncB8B9Rows() {
 }
 
 function syncQualityRow() {
-  const show = targetFormat === "jpeg";
+  const show = targetFormat === "jpeg" || targetFormat === "webp";
   imageQualityRow.classList.toggle("hidden", !show);
   if (!show) {
     qualityDirty = false;
@@ -589,7 +787,10 @@ function renderFiles() {
   });
 
   const minFiles = mode === "merge" ? 2 : 1;
-  convertBtn.disabled = Boolean(activeJob) || !API_BASE_URL || selectedFiles.length < minFiles;
+  convertBtn.disabled =
+    Boolean(activeJob) ||
+    (processingTarget === "server" && !API_BASE_URL) ||
+    selectedFiles.length < minFiles;
   convertBtnLabel.textContent =
     mode === "merge"
       ? "Merge & Download"
@@ -606,6 +807,7 @@ function renderFiles() {
 
   syncModeSelector();
   syncPasswordRow();
+  syncLocalSplitRow();
   updateBudgetWidget();
   updateLossyWarning();
 }
@@ -767,6 +969,11 @@ async function fetchFormatsMetadata() {
 }
 
 async function runConversion() {
+  if (processingTarget === "local") {
+    if (activeJob || !selectedFiles.length) return;
+    await runLocalConversion();
+    return;
+  }
   if (!API_BASE_URL) {
     setStatus("API URL is missing in config.js. Service unreachable until configured.", "error");
     return;
@@ -815,7 +1022,7 @@ async function runConversion() {
   }
 
   const rawMaxDim = maxDimInput.value.trim();
-  if ((targetFormat === "png" || targetFormat === "jpeg") && rawMaxDim) {
+  if (["png", "jpeg", "webp"].includes(targetFormat) && rawMaxDim) {
     const dimVal = Number(rawMaxDim);
     if (!/^\d+$/.test(rawMaxDim) || dimVal < maxDimBounds.min || dimVal > maxDimBounds.max) {
       markFieldError(maxDimInput);
@@ -830,7 +1037,7 @@ async function runConversion() {
   const formData = new FormData();
   formData.append("target_format", targetFormat);
   formData.append("mode", conversionMode);
-  if (targetFormat === "jpeg" && qualityDirty) {
+  if ((targetFormat === "jpeg" || targetFormat === "webp") && qualityDirty) {
     formData.append("quality", imageQualityInput.value);
   }
   if (outputNameInput.value.trim()) {
@@ -845,7 +1052,7 @@ async function runConversion() {
   if (targetFormat === "pdf" && rotateSelect.value) {
     formData.append("rotate", rotateSelect.value);
   }
-  if ((targetFormat === "png" || targetFormat === "jpeg") && maxDimInput.value.trim()) {
+  if (["png", "jpeg", "webp"].includes(targetFormat) && maxDimInput.value.trim()) {
     formData.append("max_dim", maxDimInput.value.trim());
   }
   if (hasQueuedPdf() && pdfPasswordInput.value) {
@@ -1145,6 +1352,7 @@ clearQueueBtn.addEventListener("click", () => {
   clearFieldError(outputNameInput);
   hideRetry();
   clearRuntimeWarnings();
+  hideLocalSwitchConfirm();
   setStatus("");
   renderFiles();
 });
@@ -1184,8 +1392,38 @@ if (rateLimitMeta && !API_BASE_URL) {
   rateLimitMeta.textContent = "Configure API_BASE_URL in frontend/config.js to connect.";
 }
 
+if (procServerBtn) {
+  procServerBtn.addEventListener("click", () => setProcessingTarget("server"));
+}
+if (procLocalBtn) {
+  procLocalBtn.addEventListener("click", () => setProcessingTarget("local"));
+}
+if (confirmSwitchServerBtn) {
+  confirmSwitchServerBtn.addEventListener("click", () => {
+    hideLocalSwitchConfirm();
+    setProcessingTarget("server");
+    runConversion();
+  });
+}
+if (cancelSwitchServerBtn) {
+  cancelSwitchServerBtn.addEventListener("click", () => {
+    hideLocalSwitchConfirm();
+    setStatus("Stayed in Local (Browser) mode. No files were uploaded.");
+  });
+}
+if (localSplitToggle) {
+  localSplitToggle.addEventListener("change", syncLocalSplitRow);
+}
+if (localSplitMode) {
+  localSplitMode.addEventListener("change", syncLocalSplitRow);
+}
+window.addEventListener("beforeunload", () => {
+  revokeAllTrackedObjectUrls();
+});
+
 // Boot
 initTheme(themeLightBtn, themeDarkBtn);
+syncProcessingTargetUi();
 syncModeUi();
 renderHistoryItems(recentList, emptyRecentState, clearHistoryBtn, recentHistory);
 renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures);

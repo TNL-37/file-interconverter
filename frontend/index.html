@@ -331,7 +331,7 @@
               <input
                 id="fileInput"
                 type="file"
-                accept=".pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg"
+                accept=".pdf,.docx,.pptx,.txt,.md,.html,.xlsx,.csv,.json,.png,.jpg,.jpeg,.webp,.avif,.bmp,.tiff,.tif,.heic,.heif"
                 hidden
               />
               <div class="dropzone-icon" aria-hidden="true">
@@ -373,6 +373,37 @@
               </div>
             </div>
 
+            <div
+              id="processingTargetBar"
+              class="processing-bar"
+              role="group"
+              aria-label="Processing mode"
+            >
+              <div class="processing-toggle">
+                <button
+                  id="procServerBtn"
+                  type="button"
+                  class="proc-btn active"
+                  data-proc="server"
+                  aria-pressed="true"
+                >
+                  Server API
+                </button>
+                <button
+                  id="procLocalBtn"
+                  type="button"
+                  class="proc-btn"
+                  data-proc="local"
+                  aria-pressed="false"
+                >
+                  Local (Browser)
+                </button>
+              </div>
+              <span id="localBadge" class="local-badge hidden" role="status"
+                >On-device · No upload</span
+              >
+              <span id="localCapHint" class="local-cap-hint hidden"></span>
+            </div>
             <div id="lossyWarning" class="warning-banner hidden" role="note"></div>
             <div
               id="runtimeWarnings"
@@ -380,6 +411,22 @@
               role="status"
               aria-live="polite"
             ></div>
+            <div
+              id="localSwitchConfirm"
+              class="local-confirm hidden"
+              role="alertdialog"
+              aria-labelledby="localSwitchMsg"
+            >
+              <p id="localSwitchMsg" class="local-confirm-msg"></p>
+              <div class="local-confirm-actions">
+                <button id="confirmSwitchServerBtn" type="button" class="btn-primary btn-sm">
+                  Switch to Server &amp; Convert
+                </button>
+                <button id="cancelSwitchServerBtn" type="button" class="btn-ghost btn-sm">
+                  Keep Local
+                </button>
+              </div>
+            </div>
             <div id="status" class="status-banner" role="status" aria-live="polite"></div>
 
             <!-- Bottom Action Dock -->
@@ -437,6 +484,15 @@
                       aria-checked="false"
                     >
                       JPEG
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn"
+                      data-target="webp"
+                      role="radio"
+                      aria-checked="false"
+                    >
+                      WEBP
                     </button>
                     <button
                       type="button"
@@ -570,6 +626,36 @@
                     placeholder="Original size (100–4096)"
                     aria-label="Optional maximum image dimension in pixels"
                   />
+                </div>
+
+                <div id="localSplitRow" class="local-split-row hidden">
+                  <label class="merge-option">
+                    <input id="localSplitToggle" type="checkbox" />
+                    <span>Split PDF into separate files (ZIP)</span>
+                  </label>
+                  <div id="localSplitOptions" class="local-split-opts hidden">
+                    <select id="localSplitMode" class="mode-select" aria-label="PDF split mode">
+                      <option value="each">Each page</option>
+                      <option value="range">Custom ranges</option>
+                      <option value="every_n">Every N pages</option>
+                    </select>
+                    <input
+                      id="localSplitRange"
+                      class="output-name-input hidden"
+                      type="text"
+                      placeholder="e.g. 1-2; 3-4"
+                      aria-label="Split page ranges"
+                    />
+                    <input
+                      id="localSplitEvery"
+                      class="output-name-input hidden"
+                      type="number"
+                      min="1"
+                      max="100"
+                      value="1"
+                      aria-label="Pages per split part"
+                    />
+                  </div>
                 </div>
 
                 <label class="merge-option">
