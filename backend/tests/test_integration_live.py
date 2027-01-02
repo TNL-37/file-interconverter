@@ -120,6 +120,9 @@ def test_live_health_and_formats():
         "ocr",
         "high_quality",
         "fast",
+        "auto",
+        "editable",
+        "layout",
     ]
     assert set(payload["merge_warnings"]) == {"txt", "docx", "pptx"}
 
