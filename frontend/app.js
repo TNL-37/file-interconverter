@@ -12,6 +12,13 @@ import {
   renderModeOptions,
   triggerBlobDownload,
 } from "./modules/ui.js";
+import {
+  assessLocalSupport,
+  detectLocalCapabilities,
+  revokeAllTrackedObjectUrls,
+  runLocalJob,
+} from "./modules/local-processor.js";
+import { initEditStudio } from "./modules/edit-studio.js";
 import { extractManifestFromZip } from "./modules/zip.js";
 
 const APP_CONFIG = window.APP_CONFIG || {};
@@ -33,6 +40,7 @@ let matrixRows = [];
 let modeCatalog = [];
 let mergeWarnings = {};
 let matrixFilter = "all";
+let matrixSearch = "";
 
 let activeNav = "single";
 let mode = "single";
@@ -48,6 +56,8 @@ let activeJob = null;
 let recentHistory = [];
 let lastManifest = null;
 let nextFileId = 1;
+let processingTarget = "server";
+const localCaps = detectLocalCapabilities();
 
 // DOM references
 const navTabs = document.querySelectorAll(".nav-tab");
@@ -63,6 +73,10 @@ const themeDarkBtn = document.getElementById("themeDarkBtn");
 const workspaceView = document.getElementById("workspaceView");
 const matrixView = document.getElementById("matrixView");
 const limitsView = document.getElementById("limitsView");
+const editToolsView = document.getElementById("editToolsView");
+const appShell = document.querySelector(".app-shell");
+const moreTargetSelect = document.getElementById("moreTargetSelect");
+const matrixSearchInput = document.getElementById("matrixSearchInput");
 const workspaceTitle = document.getElementById("workspaceTitle");
 const workspaceSubtitle = document.getElementById("workspaceSubtitle");
 const clearQueueBtn = document.getElementById("clearQueueBtn");
@@ -121,6 +135,20 @@ const manifestPanel = document.getElementById("manifestPanel");
 const manifestSummary = document.getElementById("manifestSummary");
 const manifestItems = document.getElementById("manifestItems");
 const downloadManifestBtn = document.getElementById("downloadManifestBtn");
+const procServerBtn = document.getElementById("procServerBtn");
+const procLocalBtn = document.getElementById("procLocalBtn");
+const localBadge = document.getElementById("localBadge");
+const localCapHint = document.getElementById("localCapHint");
+const localSwitchConfirm = document.getElementById("localSwitchConfirm");
+const localSwitchMsg = document.getElementById("localSwitchMsg");
+const confirmSwitchServerBtn = document.getElementById("confirmSwitchServerBtn");
+const cancelSwitchServerBtn = document.getElementById("cancelSwitchServerBtn");
+const localSplitRow = document.getElementById("localSplitRow");
+const localSplitToggle = document.getElementById("localSplitToggle");
+const localSplitOptions = document.getElementById("localSplitOptions");
+const localSplitMode = document.getElementById("localSplitMode");
+const localSplitRange = document.getElementById("localSplitRange");
+const localSplitEvery = document.getElementById("localSplitEvery");
 
 function setStatus(message, type = "") {
   statusEl.textContent = message;
@@ -134,6 +162,233 @@ function setHealthState(state, label) {
 
 function hideRetry() {
   retryBtn.classList.add("hidden");
+}
+
+function hideLocalSwitchConfirm() {
+  if (localSwitchConfirm) localSwitchConfirm.classList.add("hidden");
+}
+
+function showLocalSwitchConfirm(reason) {
+  if (!localSwitchConfirm || !localSwitchMsg) return;
+  localSwitchMsg.textContent = `${reason} Switch to server processing (uploads your file to the API)?`;
+  localSwitchConfirm.classList.remove("hidden");
+}
+
+function syncProcessingTargetUi() {
+  const isLocal = processingTarget === "local";
+  if (procServerBtn) {
+    procServerBtn.classList.toggle("active", !isLocal);
+    procServerBtn.setAttribute("aria-pressed", String(!isLocal));
+  }
+  if (procLocalBtn) {
+    procLocalBtn.classList.toggle("active", isLocal);
+    procLocalBtn.setAttribute("aria-pressed", String(isLocal));
+  }
+  if (localBadge) localBadge.classList.toggle("hidden", !isLocal);
+  if (localCapHint) {
+    if (isLocal) {
+      const capsList = [
+        localCaps.webpEncode ? "WebP" : null,
+        localCaps.worker ? "Worker" : "MainThread",
+        localCaps.pdfLocal ? "PDF-lib" : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      localCapHint.textContent = `PNG/JPEG/WebP · PDF merge/split/rotate (${capsList})`;
+      localCapHint.classList.remove("hidden");
+    } else {
+      localCapHint.classList.add("hidden");
+    }
+  }
+  if (!isLocal) {
+    hideLocalSwitchConfirm();
+  }
+  syncLocalSplitRow();
+}
+
+function syncLocalSplitRow() {
+  if (!localSplitRow) return;
+  const canSplit =
+    processingTarget === "local" &&
+    mode === "single" &&
+    selectedFiles.length === 1 &&
+    getExt(selectedFiles[0].file.name) === "pdf" &&
+    targetFormat === "pdf";
+  localSplitRow.classList.toggle("hidden", !canSplit);
+  if (!canSplit && localSplitToggle) {
+    localSplitToggle.checked = false;
+  }
+  const showOpts = canSplit && Boolean(localSplitToggle?.checked);
+  if (localSplitOptions) localSplitOptions.classList.toggle("hidden", !showOpts);
+  const sMode = localSplitMode ? localSplitMode.value : "each";
+  if (localSplitRange) localSplitRange.classList.toggle("hidden", !showOpts || sMode !== "range");
+  if (localSplitEvery) localSplitEvery.classList.toggle("hidden", !showOpts || sMode !== "every_n");
+}
+
+function setProcessingTarget(next) {
+  processingTarget = next === "local" ? "local" : "server";
+  hideLocalSwitchConfirm();
+  syncProcessingTargetUi();
+  renderFiles();
+}
+
+async function runLocalConversion() {
+  const effectiveMode =
+    mode === "single" && localSplitToggle?.checked && targetFormat === "pdf" ? "split" : mode;
+  const assessment = assessLocalSupport({
+    files: selectedFiles.map((item) => item.file),
+    mode: effectiveMode,
+    targetFormat,
+    rotate: Number(rotateSelect.value || 0),
+    capabilities: localCaps,
+  });
+
+  if (!assessment.supported) {
+    showLocalSwitchConfirm(assessment.reason);
+    setStatus("Local mode cannot handle this conversion. Confirm to switch to server.", "error");
+    return;
+  }
+
+  hideLocalSwitchConfirm();
+  hideRetry();
+  clearRuntimeWarnings();
+
+  selectedFiles.forEach((item) => {
+    item.progress = 0;
+    item.state = "converting";
+    item.statusText = "Preparing locally…";
+  });
+  cancelBtn.classList.remove("hidden");
+  setStatus("Processing locally in your browser — no files are uploaded.");
+
+  const job = runLocalJob({
+    task: assessment.task,
+    files: selectedFiles.map((item) => item.file),
+    targetFormat,
+    quality: Number(imageQualityInput.value || qualityBounds.default),
+    maxDim: maxDimInput.value.trim() ? Number(maxDimInput.value.trim()) : null,
+    rotate: Number(rotateSelect.value || 0),
+    outputName: outputNameInput.value.trim(),
+    splitMode: localSplitMode ? localSplitMode.value : "each",
+    pageRange: localSplitRange ? localSplitRange.value.trim() : "",
+    splitEvery: localSplitEvery ? Number(localSplitEvery.value || 1) : 1,
+    onStage: (stage, message) => {
+      selectedFiles.forEach((item) => {
+        item.progress = 0;
+        item.state = "converting";
+        item.statusText = message || `${stage}…`;
+      });
+      setStatus(`${message} (On-device · no upload)`);
+      renderFiles();
+    },
+  });
+
+  activeJob = job;
+  renderFiles();
+  const res = await job.promise;
+  activeJob = null;
+  cancelBtn.classList.add("hidden");
+
+  if (res.cancelled) {
+    selectedFiles.forEach((item) => {
+      item.progress = 0;
+      item.state = "ready";
+      item.statusText = "Cancelled";
+    });
+    setStatus("Local conversion cancelled.", "error");
+    renderFiles();
+    return;
+  }
+
+  if (!res.ok) {
+    selectedFiles.forEach((item) => {
+      item.progress = 0;
+      item.state = "error";
+      item.statusText = "Local error";
+    });
+    setStatus(res.errorMessage || "Local processing failed.", "error");
+    renderFiles();
+    return;
+  }
+
+  if (res.manifest) {
+    lastManifest = res.manifest;
+    if (Array.isArray(res.manifest.items)) {
+      renderManifestView(manifestPanel, manifestSummary, manifestItems, res.manifest);
+    }
+  }
+  const warns = Array.isArray(res.warnings) ? res.warnings : [];
+  if (warns.length > 0) {
+    showRuntimeWarnings(warns, { fallback: false });
+  }
+
+  selectedFiles.forEach((item) => {
+    item.progress = 100;
+    item.state = "done";
+    item.statusText = "Done locally";
+  });
+  triggerBlobDownload(res.blob, res.filename);
+  const outFmt = res.filename.toLowerCase().endsWith(".zip") ? "zip" : targetFormat;
+  recordHistory(res.filename, res.blob, outFmt, true, "Local · On-device");
+  const sizeNote = `${formatBytes(res.blob.size)}`;
+  const dimNote = res.meta?.width ? ` · ${res.meta.width}x${res.meta.height} px` : "";
+  const pageNote = res.meta?.pageCount ? ` · ${res.meta.pageCount} pg` : "";
+  setStatus(
+    `Done locally! Downloaded ${res.filename} (${sizeNote}${dimNote}${pageNote}). No upload.`,
+    "success"
+  );
+  renderFiles();
+}
+
+function getRuntimeWarningsEl() {
+  return document.getElementById("runtimeWarnings");
+}
+
+function clearRuntimeWarnings() {
+  const el = getRuntimeWarningsEl();
+  if (!el) return;
+  el.replaceChildren();
+  el.classList.add("hidden");
+}
+
+function parseConversionWarnings(rawHeader) {
+  if (!rawHeader) return [];
+  try {
+    const parsed = JSON.parse(rawHeader);
+    return Array.isArray(parsed) ? parsed.filter((w) => w && typeof w.message === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function showRuntimeWarnings(warnings, { fallback = false, editable = "" } = {}) {
+  const el = getRuntimeWarningsEl();
+  if (!el || !warnings.length) {
+    clearRuntimeWarnings();
+    return;
+  }
+  el.replaceChildren();
+  const heading = document.createElement("strong");
+  if (editable === "false" || warnings.some((w) => w.editable === false)) {
+    heading.textContent = fallback
+      ? "Fallback used — output is not editable text:"
+      : "Output notice — image-based (not editable text):";
+  } else if (fallback || warnings.some((w) => w.fallback_used)) {
+    heading.textContent = "Conversion fallback notice:";
+  } else {
+    heading.textContent = "Conversion notice:";
+  }
+  el.appendChild(heading);
+
+  const list = document.createElement("ul");
+  list.className = "runtime-warning-list";
+  warnings.forEach((warning) => {
+    const li = document.createElement("li");
+    li.textContent = warning.message;
+    list.appendChild(li);
+  });
+  el.appendChild(list);
+  el.classList.remove("hidden");
 }
 
 function hasQueuedPdf() {
@@ -215,12 +470,16 @@ function qualityPresetForMode(activeMode) {
 }
 
 function syncOcrLangRow() {
-  const usesOcr =
-    targetFormat === "txt" &&
-    selectedFiles.some((item) => {
-      const ext = getExt(item.file.name);
+  const usesOcr = selectedFiles.some((item) => {
+    const ext = getExt(item.file.name);
+    if (targetFormat === "txt") {
       return ext === "png" || ext === "jpeg" || (ext === "pdf" && conversionMode === "ocr");
-    });
+    }
+    if (targetFormat === "docx") {
+      return ext === "pdf" && (conversionMode === "ocr" || conversionMode === "editable");
+    }
+    return false;
+  });
   ocrLangRow.classList.toggle("hidden", !usesOcr);
   ocrLangSelect.replaceChildren();
   ocrLanguages.forEach((lang) => {
@@ -245,7 +504,7 @@ function syncB8B9Rows() {
   if (!showStrip) {
     rotateSelect.value = "";
   }
-  const showMaxDim = targetFormat === "png" || targetFormat === "jpeg";
+  const showMaxDim = ["png", "jpeg", "webp"].includes(targetFormat);
   maxDimRow.classList.toggle("hidden", !showMaxDim);
   if (!showMaxDim) {
     maxDimInput.value = "";
@@ -257,7 +516,7 @@ function syncB8B9Rows() {
 }
 
 function syncQualityRow() {
-  const show = targetFormat === "jpeg";
+  const show = targetFormat === "jpeg" || targetFormat === "webp";
   imageQualityRow.classList.toggle("hidden", !show);
   if (!show) {
     qualityDirty = false;
@@ -294,30 +553,47 @@ function switchNav(nav) {
     t.setAttribute("aria-selected", String(active));
   });
 
+  if (appShell) appShell.classList.toggle("in-edit-mode", nav === "edit");
   if (nav === "single" || nav === "batch" || nav === "merge") {
     mode = nav;
     workspaceView.classList.remove("hidden");
     matrixView.classList.add("hidden");
     limitsView.classList.add("hidden");
+    if (editToolsView) editToolsView.classList.add("hidden");
     syncModeUi();
+  } else if (nav === "edit") {
+    workspaceView.classList.add("hidden");
+    matrixView.classList.add("hidden");
+    limitsView.classList.add("hidden");
+    if (editToolsView) editToolsView.classList.remove("hidden");
   } else if (nav === "matrix") {
     workspaceView.classList.add("hidden");
     matrixView.classList.remove("hidden");
     limitsView.classList.add("hidden");
+    if (editToolsView) editToolsView.classList.add("hidden");
     refreshMatrixView();
   } else if (nav === "limits") {
     workspaceView.classList.add("hidden");
     matrixView.classList.add("hidden");
     limitsView.classList.remove("hidden");
-    renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures);
+    if (editToolsView) editToolsView.classList.add("hidden");
+    renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures, {
+      routeCount: matrixRows.length,
+    });
   }
 }
 
 function refreshMatrixView() {
-  renderMatrixRows(matrixBody, matrixRows, matrixFilter, (pickedTarget) => {
-    setTargetFormat(pickedTarget);
-    switchNav("single");
-  });
+  renderMatrixRows(
+    matrixBody,
+    matrixRows,
+    matrixFilter,
+    (pickedTarget) => {
+      setTargetFormat(pickedTarget);
+      switchNav("single");
+    },
+    matrixSearch
+  );
 }
 
 function setTargetFormat(fmt) {
@@ -331,6 +607,10 @@ function setTargetFormat(fmt) {
   filterChips.forEach((chip) => {
     chip.classList.toggle("active", chip.dataset.fmt === fmt);
   });
+  if (moreTargetSelect) {
+    const isQuickPill = Array.from(targetPills).some((b) => b.dataset.target === fmt);
+    moreTargetSelect.value = isQuickPill ? "" : fmt;
+  }
   renderFiles();
 }
 
@@ -534,7 +814,10 @@ function renderFiles() {
   });
 
   const minFiles = mode === "merge" ? 2 : 1;
-  convertBtn.disabled = Boolean(activeJob) || !API_BASE_URL || selectedFiles.length < minFiles;
+  convertBtn.disabled =
+    Boolean(activeJob) ||
+    (processingTarget === "server" && !API_BASE_URL) ||
+    selectedFiles.length < minFiles;
   convertBtnLabel.textContent =
     mode === "merge"
       ? "Merge & Download"
@@ -551,6 +834,7 @@ function renderFiles() {
 
   syncModeSelector();
   syncPasswordRow();
+  syncLocalSplitRow();
   updateBudgetWidget();
   updateLossyWarning();
 }
@@ -699,19 +983,47 @@ async function fetchFormatsMetadata() {
       maxImagePixels: Number(data.limits.max_image_pixels) || runtimeLimits.maxImagePixels,
     };
   }
+  if (Array.isArray(data.formats) && moreTargetSelect) {
+    const quickSet = new Set(Array.from(targetPills).map((b) => b.dataset.target));
+    const prev = moreTargetSelect.value;
+    moreTargetSelect.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "More…";
+    moreTargetSelect.appendChild(placeholder);
+    data.formats
+      .filter((f) => !quickSet.has(f))
+      .forEach((f) => {
+        const opt = document.createElement("option");
+        opt.value = f;
+        opt.textContent = f === "ico" ? "ICO (Favicon)" : f.toUpperCase();
+        moreTargetSelect.appendChild(opt);
+      });
+    moreTargetSelect.value = prev && !quickSet.has(prev) ? prev : "";
+  }
   if (data.features && typeof data.features === "object") {
     runtimeFeatures = {
       ocr: Boolean(data.features.ocr),
       libreoffice: Boolean(data.features.libreoffice),
       pdf2docx: Boolean(data.features.pdf2docx),
+      imageEdit: Boolean(data.features.image_edit),
+      queueMode: String(data.features.queue_mode || "off"),
     };
   }
   syncModeUi();
   if (activeNav === "matrix") refreshMatrixView();
-  if (activeNav === "limits") renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures);
+  if (activeNav === "limits")
+    renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures, {
+      routeCount: matrixRows.length,
+    });
 }
 
 async function runConversion() {
+  if (processingTarget === "local") {
+    if (activeJob || !selectedFiles.length) return;
+    await runLocalConversion();
+    return;
+  }
   if (!API_BASE_URL) {
     setStatus("API URL is missing in config.js. Service unreachable until configured.", "error");
     return;
@@ -719,6 +1031,7 @@ async function runConversion() {
   if (activeJob || !selectedFiles.length) return;
 
   hideRetry();
+  clearRuntimeWarnings();
   clearFieldError(pdfPasswordInput);
   clearFieldError(pageRangeInput);
   clearFieldError(maxDimInput);
@@ -759,7 +1072,7 @@ async function runConversion() {
   }
 
   const rawMaxDim = maxDimInput.value.trim();
-  if ((targetFormat === "png" || targetFormat === "jpeg") && rawMaxDim) {
+  if (["png", "jpeg", "webp"].includes(targetFormat) && rawMaxDim) {
     const dimVal = Number(rawMaxDim);
     if (!/^\d+$/.test(rawMaxDim) || dimVal < maxDimBounds.min || dimVal > maxDimBounds.max) {
       markFieldError(maxDimInput);
@@ -774,7 +1087,7 @@ async function runConversion() {
   const formData = new FormData();
   formData.append("target_format", targetFormat);
   formData.append("mode", conversionMode);
-  if (targetFormat === "jpeg" && qualityDirty) {
+  if ((targetFormat === "jpeg" || targetFormat === "webp") && qualityDirty) {
     formData.append("quality", imageQualityInput.value);
   }
   if (outputNameInput.value.trim()) {
@@ -789,7 +1102,7 @@ async function runConversion() {
   if (targetFormat === "pdf" && rotateSelect.value) {
     formData.append("rotate", rotateSelect.value);
   }
-  if ((targetFormat === "png" || targetFormat === "jpeg") && maxDimInput.value.trim()) {
+  if (["png", "jpeg", "webp"].includes(targetFormat) && maxDimInput.value.trim()) {
     formData.append("max_dim", maxDimInput.value.trim());
   }
   if (hasQueuedPdf() && pdfPasswordInput.value) {
@@ -908,22 +1221,70 @@ async function runConversion() {
       ? `converted_${targetFormat}s.zip`
       : `output.${targetFormat}`;
 
+  let warningCount = 0;
+  let fallbackUsed = res.headers.conversionFallback === "true";
+  let editableHeader = res.headers.conversionEditable || "";
+
   if (mode === "batch") {
     const manifest = await extractManifestFromZip(res.blob);
     lastManifest = manifest;
     renderManifestView(manifestPanel, manifestSummary, manifestItems, manifest);
+    if (manifest && Array.isArray(manifest.items)) {
+      const batchWarnings = [];
+      manifest.items.forEach((entry) => {
+        if (!Array.isArray(entry.warnings)) return;
+        entry.warnings.forEach((w) => {
+          if (!w || typeof w.message !== "string") return;
+          if (w.fallback_used) fallbackUsed = true;
+          if (w.editable === false) editableHeader = "false";
+          batchWarnings.push({
+            ...w,
+            message: `${entry.output_file || entry.input_name || `Item ${entry.index}`}: ${w.message}`,
+          });
+        });
+      });
+      warningCount = Number(manifest.warning_count || batchWarnings.length);
+      if (batchWarnings.length > 0) {
+        showRuntimeWarnings(batchWarnings, {
+          fallback: fallbackUsed,
+          editable: editableHeader,
+        });
+      }
+    }
+  } else {
+    const headerWarnings = parseConversionWarnings(res.headers.conversionWarnings);
+    warningCount = headerWarnings.length;
+    if (headerWarnings.length > 0) {
+      showRuntimeWarnings(headerWarnings, {
+        fallback: fallbackUsed,
+        editable: editableHeader,
+      });
+    }
   }
 
   selectedFiles.forEach((item) => {
     item.progress = 100;
     item.state = "done";
-    item.statusText = "Done";
+    item.statusText = warningCount > 0 ? "Done (with warning)" : "Done";
   });
   triggerBlobDownload(res.blob, filename);
   const outFmt = filename.toLowerCase().endsWith(".zip") ? "zip" : targetFormat;
-  recordHistory(filename, res.blob, outFmt, true, "Done");
+  const note =
+    warningCount > 0
+      ? editableHeader === "false"
+        ? "Image-based (not editable)"
+        : `${warningCount} warning${warningCount === 1 ? "" : "s"}`
+      : "Done";
+  recordHistory(filename, res.blob, outFmt, true, note);
   clearPasswordInput();
-  setStatus(`Done! Downloaded ${filename}.`, "success");
+  if (warningCount > 0) {
+    setStatus(
+      `Done with ${warningCount} warning${warningCount === 1 ? "" : "s"}. Downloaded ${filename}.`,
+      "success"
+    );
+  } else {
+    setStatus(`Done! Downloaded ${filename}.`, "success");
+  }
   renderFiles();
 }
 
@@ -939,6 +1300,17 @@ modeCards.forEach((card) => {
 targetPills.forEach((btn) => {
   btn.addEventListener("click", () => setTargetFormat(btn.dataset.target));
 });
+if (moreTargetSelect) {
+  moreTargetSelect.addEventListener("change", () => {
+    if (moreTargetSelect.value) setTargetFormat(moreTargetSelect.value);
+  });
+}
+if (matrixSearchInput) {
+  matrixSearchInput.addEventListener("input", () => {
+    matrixSearch = matrixSearchInput.value;
+    refreshMatrixView();
+  });
+}
 
 filterChips.forEach((chip) => {
   chip.addEventListener("click", () => {
@@ -1040,6 +1412,8 @@ clearQueueBtn.addEventListener("click", () => {
   clearFieldError(maxDimInput);
   clearFieldError(outputNameInput);
   hideRetry();
+  clearRuntimeWarnings();
+  hideLocalSwitchConfirm();
   setStatus("");
   renderFiles();
 });
@@ -1079,8 +1453,42 @@ if (rateLimitMeta && !API_BASE_URL) {
   rateLimitMeta.textContent = "Configure API_BASE_URL in frontend/config.js to connect.";
 }
 
+if (procServerBtn) {
+  procServerBtn.addEventListener("click", () => setProcessingTarget("server"));
+}
+if (procLocalBtn) {
+  procLocalBtn.addEventListener("click", () => setProcessingTarget("local"));
+}
+if (confirmSwitchServerBtn) {
+  confirmSwitchServerBtn.addEventListener("click", () => {
+    hideLocalSwitchConfirm();
+    setProcessingTarget("server");
+    runConversion();
+  });
+}
+if (cancelSwitchServerBtn) {
+  cancelSwitchServerBtn.addEventListener("click", () => {
+    hideLocalSwitchConfirm();
+    setStatus("Stayed in Local (Browser) mode. No files were uploaded.");
+  });
+}
+if (localSplitToggle) {
+  localSplitToggle.addEventListener("change", syncLocalSplitRow);
+}
+if (localSplitMode) {
+  localSplitMode.addEventListener("change", syncLocalSplitRow);
+}
+window.addEventListener("beforeunload", () => {
+  revokeAllTrackedObjectUrls();
+});
+
 // Boot
 initTheme(themeLightBtn, themeDarkBtn);
+syncProcessingTargetUi();
+initEditStudio({
+  getApiBaseUrl: () => API_BASE_URL,
+  onRecordHistory: recordHistory,
+});
 syncModeUi();
 renderHistoryItems(recentList, emptyRecentState, clearHistoryBtn, recentHistory);
 renderLimitCards(limitsCards, runtimeLimits, runtimeFeatures);

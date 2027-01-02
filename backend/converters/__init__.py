@@ -10,6 +10,8 @@ from converters.office import (
 from converters.options import (
     SUPPORTED_MODES,
     conversion_mode,
+    conversion_warnings_context,
+    get_conversion_warnings,
     parse_page_range,
     select_pdf_pages,
     validate_conversion_mode,
@@ -42,6 +44,8 @@ __all__ = [
     "check_deadline",
     "conversion_deadline",
     "conversion_mode",
+    "conversion_warnings_context",
+    "get_conversion_warnings",
     "convert_file",
     "get_formats_payload",
     "merge_files",

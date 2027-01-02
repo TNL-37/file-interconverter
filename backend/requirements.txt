@@ -11,3 +11,5 @@ pdf2docx==0.5.8
 pypdfium2==5.16.1
 pytesseract==0.3.13
 redis==7.4.1
+openpyxl==3.1.5
+markdown-it-py==4.4.0

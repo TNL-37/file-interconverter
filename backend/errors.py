@@ -38,6 +38,9 @@ ERROR_CATALOG: dict[str, tuple[int, str]] = {
         500,
         "Conversion failed due to an internal error.",
     ),
+    "FORBIDDEN": (403, "You do not have permission to access this job."),
+    "JOB_EXPIRED": (410, "This job result has expired and was cleaned up."),
+    "QUEUE_DISABLED": (503, "Asynchronous processing is not enabled on this server."),
     "INTERNAL_ERROR": (500, "An internal server error occurred."),
 }
 

@@ -21,9 +21,21 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from converters.image import load_oriented_image
-from converters.options import get_conversion_mode, get_ocr_lang
-from converters.pdf import render_pdf_pages
+from converters.office import check_deadline
+from converters.options import (
+    add_conversion_warning,
+    effective_render_scale,
+    get_conversion_mode,
+    get_ocr_auto_orient,
+    get_ocr_lang,
+    get_ocr_preprocess,
+)
+from config import settings
+from converters.pdf import iter_pdf_pages, render_pdf_pages
+
 from validators import ValidationError
+
+_ORIG_RENDER_PDF_PAGES = render_pdf_pages
 
 MIME_TXT = "text/plain; charset=utf-8"
 
@@ -551,30 +563,123 @@ def _extract_pptx_text(stream: BytesIO) -> str:
     return "\n".join(parts)
 
 
+def _ocr_pdf_pages(file_bytes: bytes, lang: str) -> str:
+    from converters.ocr import (
+        auto_orient_image_with_osd,
+        check_ocr_language_availability,
+        preprocess_image_for_ocr,
+    )
+
+    scale = effective_render_scale(settings.pdf_render_scale, mode="ocr")
+    do_pre = get_ocr_preprocess()
+    do_orient = get_ocr_auto_orient()
+    check_ocr_language_availability(lang)
+    page_iter = (
+        iter(render_pdf_pages(file_bytes, scale=scale))
+        if render_pdf_pages is not _ORIG_RENDER_PDF_PAGES
+        else iter_pdf_pages(file_bytes, scale=scale)
+    )
+    chunks: list[str] = []
+    for img in page_iter:
+        working = img
+        extras: list[Any] = []
+        try:
+            check_deadline("OCR timed out. Try fewer pages or fast mode.")
+            if do_orient:
+                oriented, _ = auto_orient_image_with_osd(working)
+                if oriented is not working:
+                    extras.append(oriented)
+                    working = oriented
+            if do_pre:
+                pre = preprocess_image_for_ocr(working)
+                extras.append(pre)
+                working = pre
+            chunks.append(pytesseract.image_to_string(working, lang=lang))
+        finally:
+            for extra in reversed(extras):
+                close_fn = getattr(extra, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:
+                        pass
+            close_fn = getattr(img, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+    return "\n\n".join(chunks)
+
+
 def extract_text(file_bytes: bytes, ext: str) -> str:
     """Extract text from TXT, PDF (with OCR fallback), DOCX, PPTX, or images."""
     stream = BytesIO(file_bytes)
     if ext == "txt":
         return file_bytes.decode("utf-8", errors="replace")
-    if ext in ("png", "jpeg"):
+    if ext in ("png", "jpeg", "webp", "avif", "bmp", "tiff", "heic", "heif"):
+        from converters.ocr import (
+            auto_orient_image_with_osd,
+            check_ocr_language_availability,
+            preprocess_image_for_ocr,
+        )
+
         img = load_oriented_image(file_bytes)
-        return pytesseract.image_to_string(img, lang=get_ocr_lang())
+        working = img
+        extras: list[Any] = []
+        try:
+            if get_ocr_auto_orient():
+                oriented, _ = auto_orient_image_with_osd(working)
+                if oriented is not working:
+                    extras.append(oriented)
+                    working = oriented
+            if get_ocr_preprocess():
+                pre = preprocess_image_for_ocr(working)
+                extras.append(pre)
+                working = pre
+            lang = get_ocr_lang()
+            check_ocr_language_availability(lang)
+            return pytesseract.image_to_string(working, lang=lang)
+        finally:
+            for extra in reversed(extras):
+                close_fn = getattr(extra, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:
+                        pass
+            close_fn = getattr(img, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+    if ext in ("md", "csv"):
+        return file_bytes.decode("utf-8-sig", errors="replace")
     if ext == "pdf":
         force_ocr = get_conversion_mode() == "ocr"
         if force_ocr:
-            images = render_pdf_pages(file_bytes, scale=2.0)
-            lang = get_ocr_lang()
-            return "\n\n".join(
-                pytesseract.image_to_string(img, lang=lang) for img in images
+            add_conversion_warning(
+                "PDF_TXT_OCR_MODE",
+                "OCR mode ran on rendered PDF pages; accuracy depends on scan clarity.",
+                editable=True,
+                fallback_used=False,
             )
+            return _ocr_pdf_pages(file_bytes, get_ocr_lang())
         reader = PdfReader(stream)
-        text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+        page_texts: list[str] = []
+        for page in reader.pages:
+            check_deadline("PDF text extraction timed out.")
+            page_texts.append(page.extract_text() or "")
+        text = "\n".join(page_texts).strip()
         if not text:
-            images = render_pdf_pages(file_bytes, scale=2.0)
-            lang = get_ocr_lang()
-            text = "\n\n".join(
-                pytesseract.image_to_string(img, lang=lang) for img in images
+            add_conversion_warning(
+                "PDF_TXT_OCR_FALLBACK",
+                "No embedded text found; fell back to OCR on rendered PDF pages.",
+                editable=True,
+                fallback_used=True,
             )
+            text = _ocr_pdf_pages(file_bytes, get_ocr_lang())
         return text
     if ext == "docx":
         return _extract_docx_text(stream)

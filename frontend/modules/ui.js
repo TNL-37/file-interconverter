@@ -6,7 +6,8 @@ export function getExt(name) {
       .split(".")
       .pop() || ""
   ).toLowerCase();
-  return ext === "jpg" ? "jpeg" : ext;
+  const aliases = { jpg: "jpeg", tif: "tiff", markdown: "md", htm: "html" };
+  return aliases[ext] || ext;
 }
 
 export function formatBytes(bytes) {
@@ -18,7 +19,26 @@ export function formatBytes(bytes) {
 }
 
 export function badgeClassForFormat(fmt) {
-  const known = ["pdf", "docx", "pptx", "png", "jpeg", "txt"];
+  const known = [
+    "pdf",
+    "docx",
+    "pptx",
+    "png",
+    "jpeg",
+    "webp",
+    "avif",
+    "bmp",
+    "tiff",
+    "heic",
+    "heif",
+    "ico",
+    "txt",
+    "md",
+    "html",
+    "xlsx",
+    "csv",
+    "json",
+  ];
   return known.includes(fmt) ? `fmt-${fmt}` : "fmt-txt";
 }
 
@@ -95,7 +115,13 @@ export function renderModeOptions(selectEl, hintEl, modeCatalog, allowedModes, a
   return nextMode;
 }
 
-export function renderMatrixRows(matrixBody, matrixRows, matrixFilter, onPickTarget) {
+export function renderMatrixRows(
+  matrixBody,
+  matrixRows,
+  matrixFilter,
+  onPickTarget,
+  searchQuery = ""
+) {
   matrixBody.replaceChildren();
   if (!matrixRows.length) {
     const tr = document.createElement("tr");
@@ -108,10 +134,16 @@ export function renderMatrixRows(matrixBody, matrixRows, matrixFilter, onPickTar
     return;
   }
 
-  const filtered =
-    matrixFilter === "all"
-      ? matrixRows
-      : matrixRows.filter((r) => r.source === matrixFilter || r.target === matrixFilter);
+  const q = String(searchQuery || "")
+    .trim()
+    .toLowerCase();
+  const filtered = matrixRows.filter((r) => {
+    const matchChip =
+      matrixFilter === "all" || r.source === matrixFilter || r.target === matrixFilter;
+    if (!matchChip) return false;
+    if (!q) return true;
+    return `${r.source} ${r.target} ${r.engine || ""} ${r.warning || ""}`.toLowerCase().includes(q);
+  });
 
   filtered.forEach((row) => {
     const tr = document.createElement("tr");
@@ -144,7 +176,7 @@ export function renderMatrixRows(matrixBody, matrixRows, matrixFilter, onPickTar
   });
 }
 
-export function renderLimitCards(container, limits, features) {
+export function renderLimitCards(container, limits, features, extra = {}) {
   container.replaceChildren();
   const cards = [
     ["Max File Size", `${limits.maxFileSizeMb} MB`],
@@ -155,6 +187,12 @@ export function renderLimitCards(container, limits, features) {
     ["OCR Engine", features.ocr ? "Enabled" : "Disabled"],
     ["LibreOffice", features.libreoffice ? "Enabled" : "Disabled"],
     ["PDF → DOCX", features.pdf2docx ? "Enabled" : "Disabled"],
+    ["Image Studio", features.imageEdit ? "Enabled" : "Local / Off"],
+    ["Conversion Routes", extra.routeCount ? `${extra.routeCount} pairs` : "—"],
+    [
+      "Async Queue",
+      features.queueMode && features.queueMode !== "off" ? features.queueMode.toUpperCase() : "Off",
+    ],
   ];
 
   cards.forEach(([label, value]) => {
@@ -191,9 +229,10 @@ export function renderHistoryItems(recentList, emptyState, clearBtn, items) {
     const title = document.createElement("strong");
     title.textContent = item.filename;
     const sub = document.createElement("small");
+    const noteSuffix = item.note ? ` · ${item.note}` : "";
     sub.textContent = item.ok
-      ? `${formatBytes(item.size)} · ${item.time}`
-      : `${item.note} · ${item.time}`;
+      ? `${formatBytes(item.size)}${noteSuffix} · ${item.time}`
+      : `${item.note || "Failed"} · ${item.time}`;
     meta.appendChild(title);
     meta.appendChild(sub);
     li.appendChild(meta);
@@ -218,7 +257,10 @@ export function renderManifestView(panel, summaryEl, listEl, manifest) {
     return;
   }
   panel.classList.remove("hidden");
-  summaryEl.textContent = `${manifest.succeeded} succeeded · ${manifest.failed} failed · ${manifest.total} total → ${String(manifest.target_format || "").toUpperCase()}`;
+  const warningsTotal = Number(manifest.warning_count || 0);
+  const warnSuffix =
+    warningsTotal > 0 ? ` · ${warningsTotal} warning${warningsTotal === 1 ? "" : "s"}` : "";
+  summaryEl.textContent = `${manifest.succeeded} succeeded · ${manifest.failed} failed${warnSuffix} · ${manifest.total} total → ${String(manifest.target_format || "").toUpperCase()}`;
   listEl.replaceChildren();
 
   manifest.items.forEach((entry) => {
@@ -230,11 +272,23 @@ export function renderManifestView(panel, summaryEl, listEl, manifest) {
     const name = document.createElement("span");
     name.className = "manifest-item-name";
     name.textContent = entry.output_file || entry.input_name || `Item ${entry.index}`;
+
+    const badges = document.createElement("div");
+    badges.className = "manifest-item-badges";
+    const itemWarnings = Array.isArray(entry.warnings) ? entry.warnings : [];
+    if (entry.status === "ok" && itemWarnings.length > 0) {
+      const warnPill = document.createElement("span");
+      warnPill.className = "badge-warn";
+      warnPill.textContent = itemWarnings.some((w) => w && w.fallback_used) ? "FALLBACK" : "WARN";
+      badges.appendChild(warnPill);
+    }
     const pill = document.createElement("span");
     pill.className = entry.status === "ok" ? "badge-ok" : "badge-err";
     pill.textContent = entry.status === "ok" ? "OK" : entry.error_code || "ERROR";
+    badges.appendChild(pill);
+
     top.appendChild(name);
-    top.appendChild(pill);
+    top.appendChild(badges);
     li.appendChild(top);
 
     if (entry.message) {
@@ -243,6 +297,16 @@ export function renderManifestView(panel, summaryEl, listEl, manifest) {
       msg.textContent = entry.message;
       li.appendChild(msg);
     }
+
+    itemWarnings.forEach((warning) => {
+      if (!warning || !warning.message) return;
+      const wEl = document.createElement("small");
+      wEl.className = "manifest-warning";
+      const prefix = warning.editable === false ? "Not editable text — " : "";
+      wEl.textContent = `${prefix}${warning.message}`;
+      li.appendChild(wEl);
+    });
+
     listEl.appendChild(li);
   });
 }

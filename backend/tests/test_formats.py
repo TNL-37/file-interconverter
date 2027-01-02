@@ -26,8 +26,10 @@ def test_formats_endpoint_returns_matrix_and_limits(client):
     resp = client.get("/formats")
     assert resp.status_code == 200
     body = resp.get_json()
-    assert set(body["formats"]) == {"png", "jpeg", "pdf", "docx", "pptx", "txt"}
-    assert len(body["matrix"]) == 36
+    core_formats = {"png", "jpeg", "pdf", "docx", "pptx", "txt"}
+    assert core_formats <= set(body["formats"])
+    assert len(body["matrix"]) == len(DISPATCH_TABLE)
+    assert len(body["matrix"]) >= 36
     by_pair = {(row["source"], row["target"]): row for row in body["matrix"]}
     assert by_pair[("pdf", "pptx")]["lossy"] is True
     assert by_pair[("pdf", "pptx")]["warning"]
@@ -45,7 +47,11 @@ def test_formats_endpoint_returns_matrix_and_limits(client):
 
 
 def test_registry_entries_are_converter_specs():
-    assert len(DISPATCH_TABLE) == 36
+    core = ("png", "jpeg", "pdf", "docx", "pptx", "txt")
+    assert len(DISPATCH_TABLE) >= 36
+    for src in core:
+        for tgt in core:
+            assert (src, tgt) in DISPATCH_TABLE
     for spec in DISPATCH_TABLE.values():
         assert isinstance(spec, ConverterSpec)
         assert isinstance(spec.engine, str) and spec.engine

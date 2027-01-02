@@ -165,8 +165,8 @@ def _extract_pptx_text(data: bytes) -> str:
 
 
 def test_dispatch_table_covers_all_36_pairs():
-    assert len(DISPATCH_TABLE) == 36
-    assert set(DISPATCH_TABLE.keys()) == set(ALL_PAIRS)
+    assert len(DISPATCH_TABLE) >= 36
+    assert set(ALL_PAIRS) <= set(DISPATCH_TABLE.keys())
 
 
 @pytest.mark.parametrize("source,target", PAIR_PARAMS)

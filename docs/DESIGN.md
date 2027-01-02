@@ -1,115 +1,77 @@
 # File Interconverter — Architecture & Audit (`docs/DESIGN.md`)
 
-**Baseline commit:** `a515205` (`Run pytest via python -m so backend is on sys.path`)
+**Baseline commit:** `a515205` (v1.0.0 tag: `9e22576`; v2 base: `2978717`)
 **Initial audit date:** 2026-12-31
-**Last synced:** 2027-01-01
+**Last synced:** 2027-01-02 (v2 Platform upgrade, `upgrade/v2-platform`)
 
-## 1. Current Architecture
+## 1. Current Architecture (v2 Platform)
 
-- **Backend (`backend/`):** Modular Flask + Gunicorn REST API (`app.py`, `config.py`, `errors.py`, `observability.py`, `rate_limit.py`, `validators.py`, and `converters/{image,office,options,pdf,registry,text}.py`). Packaged in `backend/Dockerfile` pinned to `python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017` with `libreoffice`, `fonts-dejavu`, `fonts-liberation`, `fonts-lohit-deva`, `tesseract-ocr`, and `curl`, running as non-root `appuser`. Stateless: uploads are processed in `BytesIO` or scoped `tempfile.TemporaryDirectory()` / `finally`-cleaned temp directories and not persisted.
-- **Ops & Deployment Templates:** `backend/.env.example`, `backend/gunicorn.conf.py`, `docker-compose.yml` (with optional `profiles: ["redis"]` service), and `render.yaml` Blueprint for Render (`https://file-interconverter-api-v2.onrender.com`).
-- **Frontend (`frontend/`):** Vanilla HTML/CSS/ES Modules (`index.html`, `app.js`, `config.js`, `style.css`, `modules/{api,theme,ui,zip}.js`), deployed statically on Vercel with strict `frontend/vercel.json` CSP (`default-src 'self'`, no `'unsafe-inline'`).
-- **Endpoints:**
-  - `GET /health` — liveness check returning `{"status": "ok"}` (rate-limit exempt).
-  - `GET /ready` — readiness probe verifying enabled engines (`soffice`, `tesseract`, `pdf2docx`) without leaking paths/versions; returns `200 ready` or `503 degraded` (rate-limit exempt).
-  - `GET /formats` — returns the 36-route matrix, `modes`, `merge_warnings`, `image_quality`, `image_max_dim`, `ocr_languages`, public limits, and feature flags (`RATELIMIT_FORMATS`).
-  - `POST /convert` — single-file conversion (`RATELIMIT_CONVERT`); supports optional `mode`, `password`, `page_range` (PDF only), `quality`, `output_name`, `ocr_lang`, `strip_metadata`, `max_dim`, and `rotate`.
-  - `POST /convert-batch` — 1–`MAX_BATCH_FILES` files returned as a ZIP + `manifest.json` (`RATELIMIT_BATCH`); supports optional `mode`, `password`, `quality`, `output_name`, `ocr_lang`, `strip_metadata`, `max_dim`, and `rotate` (`page_range` rejected).
-  - `POST /merge` — 2–`MAX_BATCH_FILES` files merged across formats (`RATELIMIT_MERGE`); supports optional `mode`, `password`, `quality`, `output_name`, `ocr_lang`, `strip_metadata`, `max_dim`, and `rotate` (`page_range` rejected).
-- **Rate Limiting & Proxy Handling:** `ProxyFix` configured via `TRUSTED_PROXY_COUNT` with right-indexed `X-Forwarded-For` IP derivation (`backend/rate_limit.py`). Default limit `120 per hour`, `RATELIMIT_STORAGE_URI` defaults to `memory://` (logs a startup warning) and supports shared Redis via bundled `redis==7.4.1`.
-- **Observability:** Structured single-line JSON logs (`JsonLogFormatter` in `backend/observability.py`) with `X-Request-ID`, `url_rule` routes, coarsened `size_bucket`, `error_type`-only failure logging, and request option telemetry (`mode`, `quality`, `ocr_lang`, `max_dim`, `strip_metadata`, `rotate`) guarded by `backend/tests/test_contracts.py`.
-- **Limits (defaults):** `15 MB` per file, `5` files max per batch/merge, `50 MB` combined batch/merge cap (`MAX_CONTENT_LENGTH = 55 MB` with `5 MB` overhead), `30` PDF pages, `Image.MAX_IMAGE_PIXELS = 25_000_000`, `2000` ZIP entries, `200 MB` uncompressed OOXML cap, `100x` compression ratio (`>=64 KB`), `90s` LibreOffice timeout, `100s` batch/merge budgets, `120s` Gunicorn timeout (`--workers 2 --threads 4`).
-- **Licensing:** Repository licensed under **GNU AGPL-3.0** (`LICENSE`), aligning with `pdf2docx==0.5.8` / `PyMuPDF` (**C11**).
+- **Backend (`backend/`):** Modular Flask app factory (`create_app()` in `app.py`) with Gunicorn (`gunicorn.conf.py`):
+  - **Core:** `config.py`, `errors.py`, `extensions.py` (`RuntimeHooks`), `observability.py`, `rate_limit.py`, `validators.py`, `utilities/filenames.py`.
+  - **Blueprints (`routes/`):** `health`, `formats`, `convert`, `batch`, `merge`, `pdf_tools`, `jobs`, `image_tools` (8 blueprints).
+  - **Services (`services/`):** `archive.py` (streamed spooled ZIP + `manifest.json`), `cleanup.py` (`managed_spooled_file`, `managed_tempdir`), `conversion.py`, `processing.py` (`build_stream_download_response`, shared option parsing).
+  - **Converters (`converters/`):** `image.py`, `markup.py`, `ocr.py`, `office.py`, `options.py`, `pdf.py`, `registry.py`, `spreadsheet.py`, `text.py` (9 modules; **189 pathways across 18 formats**, `heic`/`heif` gated by `pillow-heif==1.9.0`).
+  - **Optional Async Queue (`jobs/`):** `models.py`, `store.py` (`InMemoryJobStore` & `RedisJobStore`), `worker.py` (bounded execution, transient `ServiceBusyError` retries, RQ worker entrypoint), `service.py` (`QUEUE_MODE=off|local|redis`, idempotency, constant-time `X-Job-Token` verification, TTL cleanup).
+  - **Container & Ops:** `backend/Dockerfile` (`python:3.15-slim-bookworm`, LibreOffice, `tesseract-ocr`, `tesseract-ocr-hin`, `tesseract-ocr-osd`, `fonts-lohit-deva`, non-root `appuser`), `backend/requirements-optional.txt` (`pillow-heif==1.9.0`, `rq>=2.0`), `backend/.env.example`, `docker-compose.yml` (`--profile redis`, `--profile queue`), `render.yaml`.
+- **Frontend (`frontend/`):** Vanilla HTML/CSS/ES Modules with strict `vercel.json` CSP (`worker-src 'self'`, no `'unsafe-inline'`):
+  - **Modules (`frontend/modules/`):** `api.js`, `edit-studio.js` (dedicated **Edit Tools** tab: Image Studio & PDF Tools), `local-processor.js` (capability checks, cancellation, Object URL tracking), `local-zip.js` (CRC32 stored ZIP builder), `theme.js`, `ui.js`, `zip.js`.
+  - **Worker & Vendor:** `frontend/workers/local-worker.js` (lazy `importScripts` loading vendored `frontend/vendor/pdf-lib.min.js` `1.17.1`, MIT).
+  - **Mobile/Touch UX:** `100dvh`, `overflow-x: clip`, `touch-action: manipulation`, disabled heavy sticky-header blur at `<= 860px`, non-trapping matrix scrolling, `16px` inputs, `40–42px` tap targets, and `prefers-reduced-motion`.
+- **Observability & Security:** Structured JSON logs (`JsonLogFormatter` in `observability.py`, `set_log_ctx` safe outside app context for async workers), `X-Request-ID`, coarsened `size_bucket`, `error_type`-only failures, contract-tested by `backend/tests/test_contracts.py`, and CORS exposing download, warning, rate-limit, size-reduction, job-token, and output-dimension headers.
+- **Default Limits:** `15 MB`/file, `5` batch/merge files, `50 MB` combined (`55 MB` `MAX_CONTENT_LENGTH`), `30` PDF pages, `25M` image pixels, `180M` rendered PDF pixels, `50,000` spreadsheet rows / `256` cols / `25` sheets / `250,000` cells, `30` image frames, `2000` ZIP entries, `200 MB` uncompressed OOXML, `100x` ratio (`>=64 KB`), `90s` LibreOffice timeout, `100s` batch/merge budget, `120s` Gunicorn timeout.
+- **Licensing:** GNU AGPL-3.0 (`LICENSE`); vendored `pdf-lib 1.17.1` is MIT (`frontend/vendor/THIRD_PARTY_NOTICES.txt`).
 
 ## 2. Baseline Audit Results (Phase 0.1)
 
-| Check | Result | Notes |
+| Check | Baseline Result | v2 Platform Result |
 | :--- | :--- | :--- |
-| Local venv Python | `Python 3.14.7` | Baseline targeted `Python 3.11`; current Dockerfile & CI run `Python 3.15` |
-| `ruff check backend` | `All checks passed!` | `ruff==0.11.2` |
-| `ruff format --check backend` | `4 files would be reformatted` | Resolved in subsequent commits (`41 files already formatted`) |
-| `pytest -v` (before installing missing deps) | Collection error | `ModuleNotFoundError: No module named 'flask_limiter'` |
-| `pytest -v` (baseline after installing deps) | `9 passed, 1 warning in 2.55s` | Current suite: `221 unit passed` (`95.40%` coverage) + `14 integration` + `11 Playwright E2E` |
-| Local system binaries | `soffice`, `tesseract`, `gs`: NOT FOUND | `pdftoppm` found via MiKTeX |
-| Docker daemon | Not running | `dockerDesktopLinuxEngine` pipe not found |
-| Dependency dry-run findings (Py 3.14) | Warnings observed | `pypdfium2==4.30.1` yanked (`crbug.com/387277993`); `pillow==13.0.0` temporarily ignores `CVE-2026-137940`; `pdf2docx==0.5.8` pulls `PyMuPDF` (`AGPL-3.0`) |
+| Python | `3.14.7` local (`3.15` Docker/CI) | `3.14.7` local (`3.15` Docker/CI) |
+| `ruff check` / `format --check` | Passed after initial format | Passed (75 files formatted) |
+| Backend unit + contract tests | `9 passed` (post-dep install) | `252 passed`, `89.52%` coverage (`fail_under=80`) |
+| Frontend checks + E2E | None at baseline | `npm run check` passed; `15 passed` Playwright E2E (incl. Edit Tools + mobile 390×844) |
+| Local system binaries | `soffice`, `tesseract`, `gs` absent | Still absent locally; container/CI covers native engines |
+| Docker daemon | Offline | Still offline locally; `docker-compose.yml` updated for `--profile queue` |
 
-## 3. Current Conversion Matrix (`DISPATCH_TABLE`)
+## 3. v2 Conversion Matrix Summary (`DISPATCH_TABLE`)
 
-`backend/converters/registry.py` defines **36 routes** (30 non-identity + 6 identity pass-through/re-encode routes).
+`backend/converters/registry.py` exposes **189 verified pathways** across **18 formats** (`png`, `jpeg`, `webp`, `avif`, `bmp`, `tiff`, `ico`, `heic`, `heif`, `pdf`, `docx`, `pptx`, `txt`, `md`, `html`, `xlsx`, `csv`, `json`). `heic`/`heif` routes are registered dynamically only when `pillow-heif` is importable.
 
-| Source → Target | Count | Implementation / Engine | Fidelity Notes |
-| :--- | :---: | :--- | :--- |
-| `png/jpeg → png/jpeg/pdf` | 6 | Pillow (`convert_image_bytes`) | EXIF auto-transpose; alpha flattened to white for `JPEG`/`PDF`; honors `quality` & `max_dim` |
-| `png/jpeg → docx` | 2 | Pillow + `python-docx` (`images_to_docx`) | EXIF auto-transpose; fits usable page width and height |
-| `png/jpeg → pptx` | 2 | Pillow + `python-pptx` (`images_to_pptx`) | EXIF auto-transpose; proportionally centered on slide canvas |
-| `png/jpeg → txt` | 2 | `pytesseract` (`extract_text`) | Allowlisted `ocr_lang` selection (default `eng`); depends on scan clarity |
-| `docx/pptx → pdf` | 2 | LibreOffice headless (`convert_with_libreoffice`) | Unique `-env:UserInstallation`, semaphore, `os.killpg` + POSIX `rlimit` caps |
-| `pdf → docx` | 1 | `pdf2docx` with `pypdfium2` + `images_to_docx` fallback | Fallback logs `error_type` only |
-| `pdf → pptx` | 1 | `pypdfium2` + `images_to_pptx` | Lossy image slides; slide size follows page 1 aspect ratio |
-| `pdf/docx/pptx/txt → png/jpeg` | 8 | `_to_pdf_bytes` + `pypdfium2` + `pack_images` | Single image or ZIP; alpha flattened to white for `JPEG`; honors `mode`, `quality`, `max_dim` |
-| `txt → txt/pdf/docx/pptx` | 4 | Passthrough / ReportLab / `python-docx` / `python-pptx` | `stringWidth` wrap; thread-safe cached Devanagari font fallback (`fonts-lohit-deva` / `Nirmala.ttc`); `MAX_TXT_SLIDES` cap |
-| `pdf → txt` | 1 | `pypdf` with `pypdfium2` + `pytesseract` OCR fallback | Supports `mode=ocr` and allowlisted `ocr_lang` |
-| `docx → txt/pptx` | 2 | `python-docx` (extract_text) | Includes headers/footers, tables, text boxes (skipping `mc:Fallback`), list markers |
-| `pptx → txt/docx` | 2 | `python-pptx` (extract_text) | Includes text frames, tables, grouped shapes, speaker notes |
-| `pdf→pdf`, `docx→docx`, `pptx→pptx` | 3 | Identity pass-through | Returns bytes unchanged unless `page_range`, `rotate`, or `strip_metadata` is requested |
-
-**Total:** 36 routes (30 non-identity + 6 identity).
+- **Raster & Favicon Images:** Cross-conversions among `png`, `jpeg`, `webp`, `avif`, `bmp`, `tiff`, `heic`/`heif`, plus multi-size `ico` favicon roundtrips (`16–256 px`), and export to `pdf`, `docx`, `pptx`, `txt`.
+- **PDF & Office:** `pdf` ↔ `docx`/`pptx`/`txt`/`md`/images/`pdf` (OCR searchable PDFs + `/pdf/{compress,split,info,organize}`), `docx`/`pptx` ↔ `pdf`/`txt`/`md`/`html`/images.
+- **Spreadsheets & JSON:** `xlsx` ↔ `csv`/`json`/`pdf`, `csv` ↔ `json`/`pdf`/`xlsx`, `json` → `pdf`/`txt` (multi-sheet ZIP export, delimiter override, formula neutralization, single-pass XML formula skip).
+- **Markup & Safe Offline HTML:** `txt` ↔ `md`/`html`, `md` → `html`/`pdf`/`docx`, `html` → `pdf`/`txt`/`md` (allowlist parser stripping scripts/styles/frames/SVG/embeds).
+- **Dedicated Image Editing:** `POST /image/edit` applies rotate, flip, crop, resize (aspect lock), grayscale, metadata stripping, and format/quality re-encoding.
 
 ## 4. Implementation Status
 
-| Task | Current Status | Notes |
+### v1.0.0 Foundation (A1–C17)
+Completed in baseline history prior to `2978717`: modular converters, zip-bomb guard, proxy-aware rate limiting, hardened LibreOffice runner, centralized error catalog, JSON observability, contract tests, `.env.example`, `docker-compose.yml`, `render.yaml`, strict CSP, `/ready` probe, AGPL-3.0 `LICENSE`, pre-flight UI validation, and `v1.0.0` release.
+
+### v2 Platform Upgrade (`upgrade/v2-platform`, 10/10 Phases)
+| Phase | Commit | Summary |
 | :--- | :--- | :--- |
-| A7 | Done (`19421a8`) | `converters/` package, `config.py`, `GET /formats`, `ConverterSpec` metadata, filename sanitization |
-| A1 | Done (`3e4e214`, `58af874`) | `frontend/config.js` single source of truth pointing to live Render `api-v2` URL |
-| A2 | Done (`d424f63`) | `validate_zip_archive` + raw header null-byte guard in `validators.py` (`code=ZIP_BOMB`) |
-| A3 | Done (`9a4ae9b`) | `backend/rate_limit.py` (`ProxyFix`, right-indexed XFF IP, memory-storage warning, exempt `/health`, JSON `429` + `Retry-After`) |
-| A4 | Done (`1f7acc3`) | `BATCH_BUDGET_SEC`/`MERGE_BUDGET_SEC`, `MAX_BATCH_TOTAL_MB`, per-file `/convert-batch` `manifest.json`, `gunicorn.conf.py`, semaphore `503` + `Retry-After` |
-| A5 | Done (`5a6574c`) | Hardened LibreOffice runner (unique profile URI, `start_new_session` + `os.killpg`, POSIX `RLIMIT_CPU`/`RLIMIT_AS`, cleanup) |
-| A6 | Done (`3d5602f`) | Centralized `backend/errors.py` with 15 documented codes returning `{"error": {"code": ..., "message": ...}}` |
-| A8 | Done (`457945b`) | `backend/observability.py` (`JsonLogFormatter`, `X-Request-ID`, `size_bucket`, `url_rule` routes, `error_type`-only failures) |
-| A9 | Done (`7b637dc`) | `backend/pyproject.toml` (`unit`/`integration` markers, `fail_under = 80`), `conftest.py`, `test_integration_live.py`, `ci.yml` |
-| A10 | Done (`d7d861d`) | Hardened `.github/workflows/ci.yml`, `.github/dependabot.yml`, `pip-audit` job (temporary `--ignore-vuln CVE-2026-137940`) |
-| A11 | Done (`f47cf82`) | ES modules (`frontend/modules/{api,zip,theme,ui}.js`), `/health` warm-up backoff, `503` auto-retry + manual Retry button, ESLint v9, Prettier, Playwright E2E |
-| A12 | Done (`5f6c814`) | EXIF transpose, white alpha flattening, DOCX width+height fit, centered PPTX placement, `MAX_TXT_SLIDES`, `stringWidth` wrap + Devanagari fallback, rich DOCX/PPTX extraction |
-| A13 | Done (`bc97f17`) | Rewrote `README.md` and added `CONTRIBUTING.md` (pending `LICENSE` decision in **C11**) |
-| A14 | Done (`f8f3db3`) | Global API security headers + HTTPS HSTS, explicit CORS `expose_headers`, strict `vercel.json` CSP, CSP E2E & temp-leak unit tests |
-| A15 (UI Redesign) | Done | Full-screen 3-column studio layout, live `/health` & `/formats` views, XHR progress, session history, `manifest.json` reader, Dark/Light toggle |
-| B1 | Done (`33a88d4`) | Server-driven `modes` & `merge_warnings` in `GET /formats`, optional `mode` parameter across endpoints, dynamic `#conversionModeSelect` UI |
-| B2 | Done (`8ad17ff`) | Password-protected PDF unlocking (`password` field, 1024-char cap, never logged), contextual `#pdfPasswordRow` UI |
-| B3 | Done (`da61351`) | Optional 1-based PDF `page_range` selection on single `/convert`, rejected on non-PDF/batch/merge, `#pageRangeRow` UI |
-| B4 | Done (`c03b449`) | JPEG encoder `quality` (10–100, `optimize=True`) + `mode`-derived presets, `#imageQualityRow` slider UI |
-| B5 | Done (`c03b449`) | Accessible Move Up / Move Down queue reordering buttons + `rate_limit.py` unit coverage |
-| B6 | Done (`921dc87`, `6e3d585`) | Custom output filename (`output_name`) with stem sanitization and preserved server extension |
-| B7 | Done (`921dc87`, `6e3d585`) | Allowlisted OCR language selection (`ocr_lang`) via `ContextVar` + contextual selector UI |
-| B8 | Done (`ead104b`, `bdbd3f2`) | Optional PDF metadata stripping (`strip_metadata=true`) across `/convert`, `/convert-batch`, `/merge` + checkbox UI |
-| B9 | Done (`ead104b`, `bdbd3f2`) | Optional proportional image resize (`max_dim` 100–4096 px, `Image.Resampling.LANCZOS`) + numeric input UI |
-| B10 | Done (`61f1d27`, `3aa61c4`) | Optional clockwise PDF rotation (`rotate=90|180|270`) across `/convert`, `/convert-batch`, `/merge` + selector UI |
-| B11 | Done (`61f1d27`) | Removed duplicate filename sanitization call in `/convert` and consolidated B1–B12 feature flags in `/formats` |
-| B12 | Done (`da61351`) | Thread-safe font registration with `threading.Lock` and `_FONT_CACHE` in `backend/converters/text.py` |
-| C1 | Done (`943d636`, `6d087c5`) | Added `mode`, `quality`, `ocr_lang` to `_EVENT_KEYS` (`observability.py`) and forwarded via `_OPTIONAL_LOG_CTX_KEYS` (`app.py`) |
-| C2 | Done (`943d636`, `6d087c5`) | Added `backend/tests/test_contracts.py` (log-key parity, `finalize_response_and_log` forwarding, sensitive-key exclusion, error-doc & `.env.example` parity) |
-| C3 | Done (`943d636`) | Added `backend/.env.example`, `docker-compose.yml`, and `render.yaml` |
-| C4 | Done (`6d087c5`) | Added `max_dim`, `strip_metadata`, and `rotate` telemetry across `/convert`, `/convert-batch`, `/merge` + `test_telemetry_c4.py` |
-| C5 | Done | Bundled `redis==7.4.1` (compatible with `limits==5.8.0` `<8.0.0`), added optional `profiles: ["redis"]` service to `docker-compose.yml` |
-| C6 | Done (`460569b`) | Pinned `backend/Dockerfile` to `python:3.11-slim-bookworm@sha256:239247b4474bd06f64928957080b8b3f0e6b889288c1d1c9cbe77ad489628254` |
-| C7 | Done | Replaced yanked `pypdfium2==4.30.1` (`crbug.com/387277993`) with non-yanked `pypdfium2==4.30.0` (deferred `5.16.1` major bump for dedicated container check); confirmed `pillow==13.0.0` remains latest release |
-| C8 | Done (`4ecdf4f`) | Added exempt `GET /ready` probe checking enabled engines (`soffice`, `tesseract`, `pdf2docx`) without leaking paths/versions |
-| C9 | Done | Synced `docs/DESIGN.md` Sections 1, 3, and 4 with current architecture, 36-route matrix, and A1–C17 status |
-| C10 | Done | Synced `README.md` and `CONTRIBUTING.md` with `/ready`, B1–B10 params, `.env.example`, `docker-compose.yml`, `render.yaml`, and Redis profile |
-| C11 | Done | Added official GNU AGPL-3.0 `LICENSE` matching `pdf2docx==0.5.8` / `PyMuPDF` to preserve full `PDF → DOCX` fidelity; updated `README.md` licensing section |
-| C12 | Done | Expanded edge-branch tests for `office.py` (99%, `4ecdf4f`), `validators.py` (97%, `460569b`), and `text.py` (`test_text_coverage.py`) |
-| C13 | Done | Added `select:focus-visible`, `.output-name-input.input-error`, `aria-invalid` error helpers, and `aria-pressed` sync on `.matrix-filter-chip` buttons |
-| C14 | Done | Added pre-flight client validation in `frontend/app.js` for 0-byte files, PDF `page_range` syntax, alphanumeric `output_name`, and `max_dim` bounds + E2E test #11 |
-| C15 | Done | Added `test_security_c15.py` verifying XMP + Info PDF metadata stripping and `X-Request-ID` / sanitized envelopes on `429`, `500`, `503`, and `504` |
-| C16 | Done (`09252e2`) | Added `docker compose config -q` to `ci.yml` and expanded `test_integration_live.py` with `/ready` and B3–B10 container checks |
-| C17 | Done | Captured live `docs/screenshots/{desktop-dark,desktop-light,mobile}.png` via Playwright, replaced `README.md` placeholders, cleaned local artifacts, and tagged `v1.0.0` on `9e22576` (all 4 CI jobs green) |
+| Phase 1 | `0dfde01` | Repository inspection, backup branch, `PROGRESS.md` baseline |
+| Phase 2 | `9af6ffa` | Collision-free filenames, lazy PDF rendering + pixel budgets (`-41.7%` OS peak RSS), `Pdf2DocxConverter.close()`, structured conversion warnings, ICC/DPI fidelity |
+| Phase 3 | `8172cd4` | Flask app factory (`create_app()`), 8 Blueprints (`routes/`), `services/`, `extensions.py` (`RuntimeHooks`) |
+| Phase 4 | `82e2396` | PDF tools (`/pdf/*`), spreadsheets (`xlsx`/`csv`/`json`/`pdf` + `/spreadsheet/sheets`), modern images (WebP/AVIF/BMP/TIFF/HEIC/HEIF), Markdown/offline HTML, OCR enhancements (searchable PDF, OSD, preprocess, lang warnings) |
+| Phase 5 | `5a459d8` | Browser-side local Web Worker (`local-worker.js`, `local-processor.js`, `local-zip.js`, vendored `pdf-lib 1.17.1` MIT), zero-upload mode, capability checks, cancellation, Object URL cleanup, CSP `worker-src 'self'` |
+| Phase 6 | `a81e2cc` | Optional async job queue (`backend/jobs/`, `backend/routes/jobs.py`), `QUEUE_MODE=off|local|redis` (RQ), idempotency, constant-time `X-Job-Token` checks, transient retries, cancellation, TTL cleanup, Compose `--profile queue` |
+| Phase 7 | `7381780` | Streamed batch ZIPs (`build_stream_download_response`), cached `/formats` JSON (`61.1×` faster in Phase 9 run), single-pass XLSX XML formula skip (`46.0%` faster), `MAX_SPREADSHEET_CELLS` cap, `bench_phase7.py` |
+| Phase 8A | `1bab313` | Extended `csv↔json`, `json→pdf/txt`, `txt→html`, `html→txt/md`, `docx→html`, `pptx→md`, `pdf→md`, multi-size `ico`, and `POST /image/edit` |
+| Phase 8B | `25dae45` | Dedicated **Edit Tools** tab (`Image Studio` & `PDF Tools`), `More…` target dropdown, Matrix search, and smooth mobile/tablet one-finger scrolling |
+| Phase 9 | `850ba91` | Unified regression & benchmark verification (`252 passed`, `89.52%` coverage, `15/15` E2E, `bench_phase7.py`, `/image/edit` benchmark) |
+| Phase 10 | Pending commit | Final documentation sync (`README.md`, `docs/DESIGN.md`, `PROGRESS.md`) and full verification pass |
 
-## 5. Known Constraints & Open Questions
+## 5. Known Constraints & Benchmarks
 
-- **Post-v1.0.0 Dependabot sync (2027-01-01):** Upgraded `actions/checkout@v7`, `actions/setup-python@v7`, `actions/setup-node@v7`, `pytest-cov==7.1.0`, `reportlab==5.2.0`, `pypdfium2==5.16.1`, `gunicorn==27.0.1`, and `python:3.15-slim-bookworm` (`3.15.3` in CI).
-- Local machine has Python 3.14.7 without `soffice`, `tesseract`, `gs`, or a running Docker daemon; LibreOffice/Tesseract/Docker integration tests run in GitHub Actions CI.
-- Live Render backend URL confirmed as `https://file-interconverter-api-v2.onrender.com` (`/health` and `/ready` verified `200`). Repository licensed under **AGPL-3.0** (`LICENSE`).
+- **Benchmarks (Windows dev host, Python 3.14.7):**
+  - PDF render → ZIP (15 pages, `scale=2.0`): OS peak RSS `230.70 MB → 134.59 MB` (`-41.7%`).
+  - `/formats` JSON cache (200 iters): `59.94 ms → 0.98 ms` (`61.1×` faster).
+  - Batch ZIP streaming (4 files, `15.26 MB` input → `11.49 MB` ZIP): `23.01 MB → 18.83 MB` Python peak (`-18.2%`), `470.75 ms → 451.6 ms`.
+  - XLSX single-pass XML formula skip (`2000×12`): `730.48 ms → 394.71 ms` (`46.0%` faster).
+  - `/image/edit` (`1200×800` PNG → rotated/flipped/cropped/resized `400×600` WebP `q=80`): `115.71 ms` (`5,691 B → 568 B`).
+- **Environment notes:** Host lacks `soffice`, `tesseract`, `gs`, and a running Docker daemon; container/native engine tests execute in GitHub Actions CI. `pdf2docx` triggers a third-party `FutureWarning` for `fitz` deprecation inside its own package.
+- **Pillow advisory note:** `CVE-2026-137940` requires `ImageMath` divide/modulo by `-1` on mode-`I` TIFF; `backend/converters/image.py` normalizes mode-`I` directly without `ImageMath`.
 
 ## 6. Error Code Catalog (A6)
 
@@ -124,11 +86,14 @@ All HTTP errors return `{"error": {"code": "...", "message": "..."}}` with safe,
 | `PDF_PASSWORD_REQUIRED` | `400` | Uploaded PDF is encrypted and no password was provided |
 | `PDF_PASSWORD_INVALID` | `400` | Provided PDF password failed decryption |
 | `TOO_MANY_PAGES` | `400` | PDF or merged output exceeds `MAX_PDF_PAGES` |
-| `FILE_TOO_LARGE` | `413` | Single file or combined batch/merge upload exceeds configured byte limits |
-| `NOT_FOUND` | `404` | Route does not exist |
+| `FORBIDDEN` | `403` | Invalid or missing job ownership token (`X-Job-Token`). |
+| `NOT_FOUND` | `404` | Route or job does not exist |
 | `METHOD_NOT_ALLOWED` | `405` | HTTP method is not allowed for the route |
+| `JOB_EXPIRED` | `410` | Completed job artifact expired and was removed. |
+| `FILE_TOO_LARGE` | `413` | Single file or combined batch/merge upload exceeds configured byte limits |
 | `RATE_LIMITED` | `429` | Per-IP rate limit exceeded (`Retry-After` header set) |
-| `SERVICE_BUSY` | `503` | LibreOffice concurrency semaphore saturated (`Retry-After` header set) |
+| `SERVICE_BUSY` | `503` | LibreOffice concurrency semaphore or async queue saturated (`Retry-After` header set) |
+| `QUEUE_DISABLED` | `503` | Async endpoints called while `QUEUE_MODE=off`. |
 | `TIMEOUT` | `504` | Single conversion, batch, or merge exceeded its time budget |
 | `CONVERSION_FAILED` | `500` | Unexpected failure during conversion |
 | `INTERNAL_ERROR` | `500` | Unhandled server error or unrecognized internal error code |

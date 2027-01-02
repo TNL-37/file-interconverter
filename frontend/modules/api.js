@@ -187,6 +187,9 @@ export function uploadWithRetry(url, formData, { maxBusyRetries = 2, onProgress,
         retryAfter: xhr.getResponseHeader("Retry-After") || "",
         rateLimitLimit: xhr.getResponseHeader("X-RateLimit-Limit") || "",
         rateLimitRemaining: xhr.getResponseHeader("X-RateLimit-Remaining") || "",
+        conversionWarnings: xhr.getResponseHeader("X-Conversion-Warnings") || "",
+        conversionFallback: xhr.getResponseHeader("X-Conversion-Fallback") || "",
+        conversionEditable: xhr.getResponseHeader("X-Conversion-Editable") || "",
       };
 
       if (xhr.status === 503 && attempt < maxBusyRetries) {

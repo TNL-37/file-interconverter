@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from io import BytesIO
@@ -297,8 +297,37 @@ def convert_with_libreoffice(
             shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def images_to_docx(images: list[Image.Image]) -> bytes:
-    """Embed images into a DOCX document, fitting each within page width and height."""
+def _safe_close_image(img: Any) -> None:
+    close_fn = getattr(img, "close", None)
+    if callable(close_fn):
+        try:
+            close_fn()
+        except Exception:
+            pass
+
+
+def _save_png_for_office(img: Image.Image, buf: BytesIO) -> None:
+    buf.seek(0)
+    buf.truncate(0)
+    save_img = img
+    created_copy = False
+    try:
+        if img.mode not in ("RGB", "RGBA", "L", "LA", "P", "1"):
+            save_img = img.convert("RGB")
+            created_copy = True
+        save_img.save(buf, format="PNG")
+        buf.seek(0)
+    finally:
+        if created_copy:
+            _safe_close_image(save_img)
+
+
+def images_to_docx_iter(
+    images: Iterable[Image.Image],
+    *,
+    owns_images: bool = False,
+) -> bytes:
+    """Stream-embed images into a DOCX document within page width and height."""
     doc = Document()
     section = doc.sections[0]
     buffer_emu = int(Inches(0.1))
@@ -317,60 +346,85 @@ def images_to_docx(images: list[Image.Image]) -> bytes:
         - buffer_emu,
     )
 
+    img_buf = BytesIO()
     for img in images:
-        safe_w = max(1, img.size[0])
-        safe_h = max(1, img.size[1])
-        scale = min(max_width / safe_w, max_height / safe_h)
-        target_w = max(1, int(round(safe_w * scale)))
-        target_h = max(1, int(round(safe_h * scale)))
+        try:
+            check_deadline("DOCX generation timed out. Try fewer pages or fast mode.")
+            safe_w = max(1, img.size[0])
+            safe_h = max(1, img.size[1])
+            scale = min(max_width / safe_w, max_height / safe_h)
+            target_w = max(1, int(round(safe_w * scale)))
+            target_h = max(1, int(round(safe_h * scale)))
 
-        img_buf = BytesIO()
-        img.save(img_buf, format="PNG")
-        img_buf.seek(0)
-        doc.add_picture(img_buf, width=Emu(target_w), height=Emu(target_h))
+            _save_png_for_office(img, img_buf)
+            doc.add_picture(img_buf, width=Emu(target_w), height=Emu(target_h))
+        finally:
+            if owns_images:
+                _safe_close_image(img)
 
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()
 
 
-def images_to_pptx(images: list[Image.Image]) -> bytes:
-    """Place each image proportionally centered inside the PPTX slide canvas."""
-    prs = Presentation()
-    if images:
-        w, h = images[0].size
-        ratio = max(0.35, min(2.0, h / max(w, 1)))
-        prs.slide_width = PptxInches(10)
-        prs.slide_height = PptxInches(10 * ratio)
+def images_to_docx(images: list[Image.Image]) -> bytes:
+    """Embed images into a DOCX document, fitting each within page width and height."""
+    return images_to_docx_iter(images, owns_images=False)
 
+
+def images_to_pptx_iter(
+    images: Iterable[Image.Image],
+    *,
+    owns_images: bool = False,
+) -> bytes:
+    """Stream-place each image proportionally centered inside the PPTX canvas."""
+    prs = Presentation()
+    blank_layout = prs.slide_layouts[6]
     slide_w = int(prs.slide_width)
     slide_h = int(prs.slide_height)
-    blank_layout = prs.slide_layouts[6]
+    sized = False
+    img_buf = BytesIO()
 
     for img in images:
-        slide = prs.slides.add_slide(blank_layout)
-        safe_w = max(1, img.size[0])
-        safe_h = max(1, img.size[1])
-        scale = min(slide_w / safe_w, slide_h / safe_h)
-        pic_w = max(1, int(round(safe_w * scale)))
-        pic_h = max(1, int(round(safe_h * scale)))
-        left = (slide_w - pic_w) // 2
-        top = (slide_h - pic_h) // 2
+        try:
+            check_deadline("PPTX generation timed out. Try fewer pages or fast mode.")
+            safe_w = max(1, img.size[0])
+            safe_h = max(1, img.size[1])
+            if not sized:
+                ratio = max(0.35, min(2.0, safe_h / safe_w))
+                prs.slide_width = PptxInches(10)
+                prs.slide_height = PptxInches(10 * ratio)
+                slide_w = int(prs.slide_width)
+                slide_h = int(prs.slide_height)
+                sized = True
 
-        img_buf = BytesIO()
-        img.save(img_buf, format="PNG")
-        img_buf.seek(0)
-        slide.shapes.add_picture(
-            img_buf,
-            PptxEmu(left),
-            PptxEmu(top),
-            width=PptxEmu(pic_w),
-            height=PptxEmu(pic_h),
-        )
+            slide = prs.slides.add_slide(blank_layout)
+            scale = min(slide_w / safe_w, slide_h / safe_h)
+            pic_w = max(1, int(round(safe_w * scale)))
+            pic_h = max(1, int(round(safe_h * scale)))
+            left = (slide_w - pic_w) // 2
+            top = (slide_h - pic_h) // 2
+
+            _save_png_for_office(img, img_buf)
+            slide.shapes.add_picture(
+                img_buf,
+                PptxEmu(left),
+                PptxEmu(top),
+                width=PptxEmu(pic_w),
+                height=PptxEmu(pic_h),
+            )
+        finally:
+            if owns_images:
+                _safe_close_image(img)
 
     buf = BytesIO()
     prs.save(buf)
     return buf.getvalue()
+
+
+def images_to_pptx(images: list[Image.Image]) -> bytes:
+    """Place each image proportionally centered inside the PPTX slide canvas."""
+    return images_to_pptx_iter(images, owns_images=False)
 
 
 def text_to_docx(text: str) -> bytes:

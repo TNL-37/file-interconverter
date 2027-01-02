@@ -1,0 +1,4 @@
+# Optional native codecs (install where prebuilt wheels match your Python version)
+pillow-heif==1.9.0
+# Optional RQ worker dependency for QUEUE_MODE=redis
+rq>=2.0
