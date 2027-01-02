@@ -33,7 +33,7 @@ services:
     profiles: ["queue"]
     depends_on:
       - redis
-    command: ["sh", "-c", "pip install --no-cache-dir 'rq>=2.0' && python -m jobs.worker"]
+    command: ["sh", "-c", "pip install --user --no-cache-dir 'rq>=2.0' && python -m jobs.worker"]
     environment:
       QUEUE_MODE: "redis"
       REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"

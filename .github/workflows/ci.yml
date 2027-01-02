@@ -97,7 +97,7 @@ jobs:
 
       - name: Audit production Python dependencies
         # Temporarily ignore CVE-2026-137940 (Pillow 13.0.0, no fix yet): triggers only on
-        # ImageMath div/mod by -1 on mode-"I" TIFF; API accepts PNG/JPEG only and has no ImageMath usage.
+        # ImageMath div/mod by -1 on mode-"I" TIFF; converters/image.py normalizes mode-"I" without ImageMath.
         run: pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940 --progress-spinner off
 
       - name: Audit dev Python dependencies

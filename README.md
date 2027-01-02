@@ -11,8 +11,6 @@ Full-stack document and image interconverter featuring **189 conversion pathways
 
 ## Screenshots
 
-> Screenshots below show the `v1.0.0` baseline UI prior to the v2 **Edit Tools** tab, `More…` format selector, and **Local (Browser)** processing bar.
-
 | Dark Mode | Light Mode | Mobile |
 | :--- | :--- | :--- |
 | ![Desktop Dark Mode](docs/screenshots/desktop-dark.png) | ![Desktop Light Mode](docs/screenshots/desktop-light.png) | ![Mobile View](docs/screenshots/mobile.png) |
