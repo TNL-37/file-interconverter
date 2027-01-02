@@ -16,6 +16,7 @@ from reportlab.pdfgen import canvas as rl_canvas
 
 import app as app_module
 from converters import convert_file, registry
+from converters.image import is_heif_available
 from validators import ValidationError, validate_file_content
 
 pytestmark = pytest.mark.unit
@@ -165,8 +166,9 @@ def test_ico_roundtrip_and_spoof_rejection():
         validate_file_content(b"NOT_AN_ICO", "ico")
     assert exc_info.value.code == "CONTENT_MISMATCH"
 
-    # Dispatch count grew cleanly past 162
-    assert len(registry.DISPATCH_TABLE) >= 180
+    # Optional pillow-heif adds 48 HEIC/HEIF routes (189 with it, 141 without)
+    expected_min = 180 if is_heif_available() else 140
+    assert len(registry.DISPATCH_TABLE) >= expected_min
 
 
 def test_image_edit_endpoint_crop_resize_rotate_flip_gray_and_validation(client):
